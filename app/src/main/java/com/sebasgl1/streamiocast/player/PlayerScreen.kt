@@ -15,6 +15,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import com.sebasgl1.streamiocast.cast.TransmitButton
 import androidx.compose.foundation.background
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -113,7 +116,9 @@ fun PlayerScreen(onBack: () -> Unit, model: PlayerViewModel = viewModel()) {
     }
     BackHandler(onBack = close)
     val ui by vm.ui.collectAsStateWithLifecycle()
-    var controlsVisible by remember { mutableStateOf(true) }
+    // Refleja si los controles del vídeo están a la vista (la barra de arriba los acompaña).
+    // Se reinicia con cada episodio, porque cada uno trae su propia vista de vídeo.
+    var controlsVisible by remember(vm) { mutableStateOf(true) }
     var menuOpen by remember { mutableStateOf(false) }
     val castUi = ui.cast
     ImmersiveMode(enabled = castUi == null)
@@ -161,6 +166,11 @@ fun PlayerScreen(onBack: () -> Unit, model: PlayerViewModel = viewModel()) {
                                     controlsVisible = visibility == View.VISIBLE
                                 },
                             )
+                            // Una vista nueva (siguiente episodio, volver de transmitir) puede nacer con
+                            // los controles ya ocultos sin avisar: la barra de arriba se quedaba fija.
+                            // Se muestran juntos y desde ahí se ocultan juntos.
+                            showController()
+                            post { controlsVisible = isControllerFullyVisible }
                         }
                     },
                     update = { view ->
@@ -230,13 +240,18 @@ fun PlayerScreen(onBack: () -> Unit, model: PlayerViewModel = viewModel()) {
             }
         }
 
-        if (controlsVisible || castUi != null || ui.phase !is PlayerPhase.Playing) {
+        AnimatedVisibility(
+            visible = controlsVisible || castUi != null || ui.phase !is PlayerPhase.Playing,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
             TopBar(
                 title = ui.title,
                 showTracks = ui.phase is PlayerPhase.Playing,
                 onBack = close,
                 onTracks = { menuOpen = true },
-                modifier = Modifier.align(Alignment.TopCenter),
+                modifier = Modifier,
                 transmit = {
                     TransmitButton(
                         connectedTo = castUi?.device,
