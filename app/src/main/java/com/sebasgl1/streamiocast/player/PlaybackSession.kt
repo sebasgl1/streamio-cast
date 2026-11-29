@@ -47,6 +47,7 @@ import com.sebasgl1.streamiocast.torrent.TorrentRequest
 import com.sebasgl1.streamiocast.torrent.formatBytes
 import com.sebasgl1.streamiocast.transcode.AudioPick
 import com.sebasgl1.streamiocast.transcode.ConvertPlan
+import com.sebasgl1.streamiocast.transcode.FfmpegLibs
 import com.sebasgl1.streamiocast.transcode.Transcoder
 import com.sebasgl1.streamiocast.transcode.VideoTarget
 import com.sebasgl1.streamiocast.transcode.planForCast
@@ -1163,7 +1164,49 @@ class PlaybackSession(private val app: StremioApp, val request: PlaybackRequest)
         } else {
             ""
         }
-        return ConvertOffer(what = plan.describe(device), cost = plan.cost() + space)
+        val download = if (FfmpegLibs.isInstalled(app)) "" else
+            " La primera vez se baja el conversor (unos ${FfmpegLibs.APPROX_MB} MB, una sola vez)."
+        return ConvertOffer(what = plan.describe(device), cost = plan.cost() + space + download)
+    }
+
+    /**
+     * El conversor no viene en el APK: la primera vez se baja (unos 26 MB) y luego se carga.
+     * Devuelve false (y lo explica en pantalla) si no se pudo.
+     */
+    private suspend fun ensureConverter(): Boolean {
+        if (!FfmpegLibs.isInstalled(app)) {
+            _ui.update { it.copy(converting = "Bajando el conversor (una sola vez)…", cast = it.cast?.copy(state = "Bajando el conversor…")) }
+            val failure = runCatching {
+                FfmpegLibs.install(app) { pct ->
+                    _ui.update { it.copy(converting = "Bajando el conversor (una sola vez): $pct %") }
+                }
+            }.exceptionOrNull()
+            if (failure is kotlinx.coroutines.CancellationException) throw failure
+            if (failure != null) {
+                converterFailed("no se pudo bajar el conversor (${failure.message ?: "sin conexión"}). Revisa el internet e inténtalo de nuevo")
+                return false
+            }
+        }
+        val loaded = withContext(Dispatchers.IO) { FfmpegLibs.load(app) }
+        loaded.exceptionOrNull()?.let { e ->
+            // Archivos dañados: se borran para que la próxima vez se bajen de nuevo.
+            FfmpegLibs.uninstall(app)
+            converterFailed("el conversor no arrancó (${e.message ?: e.javaClass.simpleName}). Se volverá a bajar la próxima vez")
+            return false
+        }
+        return true
+    }
+
+    private fun converterFailed(why: String) {
+        convertPlan = null
+        _ui.update {
+            it.copy(
+                converting = null,
+                cast = it.cast?.copy(state = "No se pudo convertir"),
+                castBlocked = "No se pudo convertir en el celular: $why.",
+                convertOffer = null,
+            )
+        }
     }
 
     /**
@@ -1172,6 +1215,7 @@ class PlaybackSession(private val app: StremioApp, val request: PlaybackRequest)
      */
     private suspend fun startConversion(plan: ConvertPlan, input: String, startAtMs: Long): String? {
         stopTranscoder()
+        if (!ensureConverter()) return null
         convertBaseMs = startAtMs
         _ui.update {
             it.copy(

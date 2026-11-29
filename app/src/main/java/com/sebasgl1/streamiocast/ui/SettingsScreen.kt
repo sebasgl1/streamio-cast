@@ -241,6 +241,11 @@ fun SettingsScreen(vm: SettingsViewModel = viewModel()) {
         item { DeviceMemory() }
         item { StartPrefs() }
         item { LanguagePrefs() }
+        item { com.sebasgl1.streamiocast.update.ConverterSection() }
+        item {
+            val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as StremioApp
+            com.sebasgl1.streamiocast.update.UpdateSection(app.updates)
+        }
     }
 }
 

@@ -14,6 +14,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Historia y etiquetas completas: las notas de cada versión listan los cambios desde la anterior.
+          fetch-depth: 0
 
       - uses: actions/setup-java@v4
         with:
@@ -28,10 +31,46 @@ jobs:
         run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
 
       - name: Compilar APK debug
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+        run: gradle :app:assembleDebug -PbuildNumber=${{ github.run_number }} --no-daemon --stacktrace
 
       - name: Renombrar APK
         run: cp app/build/outputs/apk/debug/app-debug.apk Streamio-Cast.apk
+
+      # FFmpeg no va dentro del APK: la app lo baja la primera vez que convierte. Se publica una
+      # sola vez por versión de FFmpegKit, como "prerelease" para que nunca sea la "última versión".
+      - name: Publicar el conversor (FFmpeg) si falta
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FFMPEG_VERSION: "6.1.7"
+        run: |
+          TAG="ffmpeg-libs-$FFMPEG_VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "El conversor $TAG ya está publicado."
+            exit 0
+          fi
+          AAR=$(find ~/.gradle/caches -name "ffmpeg-kit-lts-16kb-$FFMPEG_VERSION.aar" | head -n 1)
+          test -n "$AAR" || { echo "No encontré el AAR de FFmpegKit"; exit 1; }
+          rm -rf ffk && mkdir ffk && unzip -q "$AAR" 'jni/arm64-v8a/*' -d ffk
+          cd ffk/jni/arm64-v8a
+          STRIP="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          # Orden de carga (dependencias primero), el mismo de FFmpegKit.
+          : > libs.txt
+          for name in avutil swscale swresample postproc avcodec avformat avfilter avdevice ffmpegkit_abidetect ffmpegkit; do
+            if [ -f "lib$name.so" ]; then
+              "$STRIP" --strip-unneeded "lib$name.so" || true
+              echo "$name" >> libs.txt
+            fi
+          done
+          grep -qx ffmpegkit libs.txt || { echo "Falta libffmpegkit.so"; ls -la; exit 1; }
+          cat libs.txt
+          zip -q -9 ../../../ffmpeg-arm64-v8a.zip libs.txt $(sed 's/.*/lib&.so/' libs.txt)
+          cd ../../..
+          ls -la ffmpeg-arm64-v8a.zip
+          gh release create "$TAG" ffmpeg-arm64-v8a.zip \
+            --title "Conversor FFmpeg $FFMPEG_VERSION (lo baja la app)" \
+            --notes "Librerías de FFmpegKit $FFMPEG_VERSION para arm64. Streamio Cast las baja solas la primera vez que convierte un vídeo." \
+            --prerelease --latest=false
 
 
       # Cada push a main publica un release con el APK adjunto.
@@ -42,7 +81,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v0.1.${{ github.run_number }}"
+          # Las notas (los cambios desde la versión anterior) son lo que la app muestra en
+          # "Hay una versión nueva".
+          PREV=$(git describe --tags --abbrev=0 --match 'v0.1.*' 2>/dev/null || true)
+          if [ -n "$PREV" ]; then RANGE="$PREV..HEAD"; else RANGE="-1"; fi
+          git log --no-merges --format='- %s' $RANGE | head -n 30 > notes.txt
+          test -s notes.txt || git log -1 --format='- %s' > notes.txt
+          cat notes.txt
           gh release create "$TAG" Streamio-Cast.apk \
             --title "Streamio Cast $TAG" \
-            --notes "APK de depuración compilado desde $(git rev-parse --short HEAD)." \
+            --notes-file notes.txt \
             --latest

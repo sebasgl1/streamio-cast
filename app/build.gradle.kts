@@ -5,6 +5,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// Número de la compilación de GitHub Actions ("v0.1.N"): lo usa la app para saber si hay una
+// versión más nueva. Compilada a mano queda en 0 y no busca actualizaciones.
+val buildNumber = (findProperty("buildNumber") as String?)?.toIntOrNull() ?: 0
+
 android {
     namespace = "com.sebasgl1.streamiocast"
     compileSdk = 35
@@ -14,8 +18,9 @@ android {
         // libtorrent4j 2.1.0-39 exige Android 9 (API 28) o superior.
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.6.0"
+        versionCode = maxOf(1, buildNumber)
+        versionName = if (buildNumber > 0) "0.1.$buildNumber" else "0.1-local"
+        buildConfigField("int", "BUILD_NUMBER", buildNumber.toString())
 
         // Solo celulares de 64 bits (todos los de los últimos años): APK mucho más liviano.
         ndk {
@@ -66,6 +71,19 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+
+    // FFmpeg (unos 26 MB) no va dentro del APK: la app lo baja la primera vez que convierte
+    // (ver FfmpegLibs y el paso "conversor" del workflow). libc++_shared sí se queda.
+    packaging {
+        jniLibs {
+            excludes += listOf(
+                "**/libavcodec.so", "**/libavdevice.so", "**/libavfilter.so", "**/libavformat.so",
+                "**/libavutil.so", "**/libswresample.so", "**/libswscale.so", "**/libpostproc.so",
+                "**/libffmpegkit.so", "**/libffmpegkit_abidetect.so",
+            )
+        }
     }
 }
 
@@ -103,6 +121,7 @@ dependencies {
 
     // FFmpeg: convierte en el celular el audio (o el vídeo) que el televisor no reproduce.
     // Versión mantenida por la comunidad de FFmpegKit (el original se retiró en 2025).
+    // Si cambias la versión, cámbiala también en FfmpegLibs.VERSION y en el workflow.
     implementation("io.github.jamaismagic.ffmpeg:ffmpeg-kit-lts-16kb:6.1.7")
 
     testImplementation("junit:junit:4.13.2")

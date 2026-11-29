@@ -31,6 +31,9 @@ class StremioApp : Application() {
     val history: WatchHistory by lazy { WatchHistory(this) }
     val sync: StremioSync by lazy { StremioSync(repo, history) }
     val compat: CompatMemory by lazy { CompatMemory(this) }
+    val updates: com.sebasgl1.streamiocast.update.UpdateController by lazy {
+        com.sebasgl1.streamiocast.update.UpdateController(this)
+    }
 
     // --- Aparato elegido (Chromecast o TV), desde cualquier pantalla ------------------------
 
@@ -161,6 +164,8 @@ class StremioApp : Application() {
         repo = AddonRepository(this)
         // Restos de una conversión que quedó a medias (la app se cerró): se borran.
         Thread { com.sebasgl1.streamiocast.transcode.cleanUpConversions(this) }.start()
+        // El APK de una actualización ya instalada sobra.
+        updates.cleanUp()
         // Si el Chromecast ya estaba conectado (desde otra app o una sesión anterior), se nota de una.
         castContext?.sessionManager?.let { manager ->
             manager.addSessionManagerListener(castWatcher, CastSession::class.java)

@@ -86,6 +86,9 @@ fun AppRoot() {
             crashReport = null
         }
     }
+    // ¿Salió una versión nueva en GitHub? (como mucho cada 12 h)
+    LaunchedEffect(Unit) { app.updates.checkOnStart() }
+    com.sebasgl1.streamiocast.update.UpdateDialog(app.updates)
     // El último vídeo reproducido (cambia solo al pasar al siguiente episodio).
     var lastPlayed by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
