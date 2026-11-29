@@ -48,6 +48,34 @@ fun StreamResult.toPlayback(target: WatchTarget) = PlaybackRequest(
     bingeGroup = stream.behaviorHints?.bingeGroup,
 )
 
+fun PlaybackRequest.toSaved() = com.sebasgl1.streamiocast.history.SavedStream(
+    infoHash = infoHash,
+    fileIdx = fileIdx,
+    url = url,
+    filename = filename,
+    trackers = trackers,
+    videoHash = videoHash,
+    videoSize = videoSize,
+    bingeGroup = bingeGroup,
+)
+
+/** Retomar con el mismo stream con el que lo venías viendo (sin pasar por la lista). */
+fun com.sebasgl1.streamiocast.history.WatchEntry.resumeRequest(): PlaybackRequest? {
+    val s = lastStream ?: return null
+    if (s.infoHash == null && s.url == null) return null
+    return PlaybackRequest(
+        target = target,
+        infoHash = s.infoHash,
+        fileIdx = s.fileIdx,
+        url = s.url,
+        filename = s.filename,
+        trackers = s.trackers,
+        videoHash = s.videoHash,
+        videoSize = s.videoSize,
+        bingeGroup = s.bingeGroup,
+    )
+}
+
 /** ¿Es el mismo stream (mismo torrent y archivo, o mismo enlace)? */
 fun PlaybackRequest.sameStreamAs(other: PlaybackRequest): Boolean =
     target.videoId == other.target.videoId &&

@@ -268,6 +268,9 @@ class PlaybackSession(private val app: StremioApp, val request: PlaybackRequest)
     private var userAudioIndex: Int? = null
 
     init {
+        // Se recuerda con qué stream lo estás viendo, para que "Continuar" lo retome directo.
+        history.update(target) { it.copy(lastStream = request.toSaved()) }
+
         // Idiomas preferidos para las pistas que vienen dentro del archivo.
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().apply {
             if (prefs.audioLang != PlaybackPrefs.ORIGINAL) setPreferredAudioLanguage(prefs.audioLang)
@@ -495,6 +498,15 @@ class PlaybackSession(private val app: StremioApp, val request: PlaybackRequest)
 
     val controlsDurationMs: Long
         get() = if (remote != null) _ui.value.cast?.durationMs ?: 0L else knownDurationMs()
+
+    /** Cerraste la ventana flotante: se pausa (si no, seguiría sonando sin verse). */
+    fun pauseLocal() {
+        if (remote == null) player.pause()
+    }
+
+    /** ¿Tiene sentido pasar a ventana flotante? Solo si el vídeo se ve en el celular. */
+    val canPip: Boolean
+        get() = isOpen && attached && remote == null && _ui.value.phase is PlayerPhase.Playing && player.playWhenReady
 
     /** Arrastrar la barra de la notificación. */
     fun seekTo(positionMs: Long) {

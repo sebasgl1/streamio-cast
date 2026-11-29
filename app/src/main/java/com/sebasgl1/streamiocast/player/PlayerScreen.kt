@@ -2,6 +2,18 @@
 
 package com.sebasgl1.streamiocast.player
 
+import com.sebasgl1.streamiocast.StremioApp
+import kotlin.math.roundToInt
+import kotlin.math.abs
+import androidx.compose.runtime.mutableIntStateOf
+import android.view.WindowManager
+import android.view.MotionEvent
+import android.view.GestureDetector
+import android.provider.Settings
+import android.media.AudioManager
+import android.content.ContextWrapper
+import android.content.Context
+import android.annotation.SuppressLint
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
@@ -121,6 +133,28 @@ fun PlayerScreen(onBack: () -> Unit, model: PlayerViewModel = viewModel()) {
     var controlsVisible by remember(vm) { mutableStateOf(true) }
     var menuOpen by remember { mutableStateOf(false) }
     val castUi = ui.cast
+    // Ventana flotante (PiP): solo el vídeo, sin botones encima.
+    val inPip by (LocalContext.current.applicationContext as StremioApp).pipMode.collectAsStateWithLifecycle()
+    // Aviso de los gestos ("« 10 s", "☀ 60 %", "🔊 40 %"), se borra solo.
+    var gestureHint by remember { mutableStateOf<String?>(null) }
+    var hintTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(hintTick) {
+        delay(800)
+        gestureHint = null
+    }
+    val showHint: (String) -> Unit = {
+        gestureHint = it
+        hintTick++
+    }
+    // El brillo que pusiste con el gesto vale solo en el reproductor.
+    val activity = LocalContext.current.findActivity()
+    DisposableEffect(activity) {
+        onDispose {
+            activity?.window?.let { w ->
+                w.attributes = w.attributes.apply { screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+            }
+        }
+    }
     ImmersiveMode(enabled = castUi == null)
 
     // Android 13+: permiso para la notificación que mantiene viva la descarga.
@@ -171,10 +205,13 @@ fun PlayerScreen(onBack: () -> Unit, model: PlayerViewModel = viewModel()) {
                             // Se muestran juntos y desde ahí se ocultan juntos.
                             showController()
                             post { controlsVisible = isControllerFullyVisible }
+                            installGestures(this, vm, activity, showHint)
                         }
                     },
                     update = { view ->
                         if (view.player !== vm.player) view.player = vm.player
+                        view.useController = !inPip
+                        if (inPip) view.hideController()
                         view.subtitleView?.setFractionalTextSize(
                             SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * SIZE_SCALE[ui.subtitleSize.coerceIn(0, 2)],
                         )
@@ -188,7 +225,7 @@ fun PlayerScreen(onBack: () -> Unit, model: PlayerViewModel = viewModel()) {
                     SubtitleOverlay(
                         vm = vm,
                         size = ui.subtitleSize,
-                        raised = controlsVisible,
+                        raised = controlsVisible && !inPip,
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
@@ -241,7 +278,7 @@ fun PlayerScreen(onBack: () -> Unit, model: PlayerViewModel = viewModel()) {
         }
 
         AnimatedVisibility(
-            visible = controlsVisible || castUi != null || ui.phase !is PlayerPhase.Playing,
+            visible = !inPip && (controlsVisible || castUi != null || ui.phase !is PlayerPhase.Playing),
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter),
@@ -263,7 +300,19 @@ fun PlayerScreen(onBack: () -> Unit, model: PlayerViewModel = viewModel()) {
             )
         }
 
-        ui.resumedFromMs?.let { at ->
+        gestureHint?.let { hint ->
+            Text(
+                text = hint,
+                color = Color.White,
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+            )
+        }
+
+        if (!inPip) ui.resumedFromMs?.let { at ->
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -278,7 +327,7 @@ fun PlayerScreen(onBack: () -> Unit, model: PlayerViewModel = viewModel()) {
         }
 
         ui.startWait?.let { wait ->
-            if (ui.phase is PlayerPhase.Playing && castUi == null) {
+            if (ui.phase is PlayerPhase.Playing && castUi == null && !inPip) {
                 StartWaitCard(
                     wait = wait,
                     stats = ui.stats,
@@ -300,7 +349,7 @@ fun PlayerScreen(onBack: () -> Unit, model: PlayerViewModel = viewModel()) {
             }
         }
         val nextLabel = ui.nextUp
-        if (castUi == null && nextLabel != null && (nearEnd || ui.nextCountdown != null || ui.nextLoading)) {
+        if (castUi == null && !inPip && nextLabel != null && (nearEnd || ui.nextCountdown != null || ui.nextLoading)) {
             NextUpCard(
                 label = nextLabel,
                 countdown = ui.nextCountdown,
@@ -887,4 +936,91 @@ private fun ImmersiveMode(enabled: Boolean) {
         if (enabled) controller?.hide(WindowInsetsCompat.Type.systemBars()) else controller?.show(WindowInsetsCompat.Type.systemBars())
         onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
     }
+}
+
+private fun Context.findActivity(): Activity? {
+    var c: Context? = this
+    while (c is ContextWrapper) {
+        if (c is Activity) return c
+        c = c.baseContext
+    }
+    return null
+}
+
+/**
+ * Gestos sobre el vídeo, como en YouTube y VLC:
+ *  - un toque: muestra u oculta los controles;
+ *  - doble toque a la izquierda / derecha: −10 s / +10 s;
+ *  - deslizar arriba/abajo en la mitad izquierda: brillo; en la derecha: volumen.
+ * Los botones de los controles siguen recibiendo sus toques (van primero).
+ */
+@SuppressLint("ClickableViewAccessibility")
+private fun installGestures(view: PlayerView, vm: PlaybackSession, activity: Activity?, hint: (String) -> Unit) {
+    val audio = view.context.getSystemService(AudioManager::class.java)
+    val detector = GestureDetector(
+        view.context,
+        object : GestureDetector.SimpleOnGestureListener() {
+            private var mode = 0 // 0 nada, 1 brillo, 2 volumen
+            private var startValue = 0f
+
+            override fun onDown(e: MotionEvent): Boolean {
+                mode = 0
+                return true
+            }
+
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (!view.useController) return false
+                if (view.isControllerFullyVisible) view.hideController() else view.showController()
+                return true
+            }
+
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (!view.useController) return false
+                val forward = e.x > view.width / 2f
+                vm.seekBy(if (forward) 10_000 else -10_000)
+                hint(if (forward) "10 s »" else "« 10 s")
+                return true
+            }
+
+            override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
+                val start = e1 ?: return false
+                if (!view.useController || view.height == 0) return false
+                if (mode == 0) {
+                    val dy = abs(e2.y - start.y)
+                    if (dy < 40 || dy < abs(e2.x - start.x)) return false
+                    // Bordes de arriba y abajo: ahí están los gestos del sistema.
+                    if (start.y < view.height * 0.1f || start.y > view.height * 0.9f) return false
+                    mode = if (start.x < view.width / 2f) 1 else 2
+                    startValue = if (mode == 1) {
+                        currentBrightness(activity)
+                    } else {
+                        audio?.getStreamVolume(AudioManager.STREAM_MUSIC)?.toFloat() ?: 0f
+                    }
+                }
+                val delta = (start.y - e2.y) / (view.height * 0.7f) // hacia arriba = más
+                if (mode == 1) {
+                    val value = (startValue + delta).coerceIn(0.02f, 1f)
+                    activity?.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = value } }
+                    hint("☀ ${(value * 100).roundToInt()} %")
+                } else if (audio != null) {
+                    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                    val value = (startValue + delta * max).roundToInt().coerceIn(0, max)
+                    runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, value, 0) }
+                    hint("🔊 ${value * 100 / max} %")
+                }
+                return true
+            }
+        },
+    )
+    view.setOnTouchListener { _, event -> detector.onTouchEvent(event) }
+}
+
+private fun currentBrightness(activity: Activity?): Float {
+    val window = activity?.window ?: return 0.5f
+    val set = window.attributes.screenBrightness
+    if (set >= 0f) return set
+    // Sin ajuste propio: el brillo del sistema (0–255).
+    return runCatching {
+        Settings.System.getInt(activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
+    }.getOrDefault(0.5f)
 }

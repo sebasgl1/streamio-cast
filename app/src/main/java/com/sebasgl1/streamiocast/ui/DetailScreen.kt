@@ -2,6 +2,7 @@
 
 package com.sebasgl1.streamiocast.ui
 
+import com.sebasgl1.streamiocast.player.resumeRequest
 import com.sebasgl1.streamiocast.history.watchTargetFor
 import com.sebasgl1.streamiocast.history.setWatched
 import androidx.compose.material3.TextButton
@@ -112,6 +113,7 @@ class DetailViewModel(app: Application, handle: SavedStateHandle) : AndroidViewM
 fun DetailScreen(
     onBack: () -> Unit,
     onStreams: (WatchTarget) -> Unit,
+    onResumeStream: (com.sebasgl1.streamiocast.player.PlaybackRequest) -> Unit = {},
     vm: DetailViewModel = viewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -176,8 +178,14 @@ private fun DetailContent(
     }
     val app = LocalContext.current.applicationContext as StremioApp
     val context = LocalContext.current
-    val openMovie: () -> Unit = { onStreams(watchTargetFor(meta, null)) }
-    val openEpisode: (Video) -> Unit = { video -> onStreams(watchTargetFor(meta, video)) }
+    // A medias y con stream recordado: "Continuar" retoma directo; si no, la lista de streams.
+    val openTarget: (WatchTarget) -> Unit = { target ->
+        val entry = history[target.videoId]
+        val request = entry?.takeIf { resumePosition(it) != null }?.resumeRequest()
+        if (request != null) onResumeStream(request) else onStreams(target)
+    }
+    val openMovie: () -> Unit = { openTarget(watchTargetFor(meta, null)) }
+    val openEpisode: (Video) -> Unit = { video -> openTarget(watchTargetFor(meta, video)) }
     // Visto / no visto (por ejemplo, lo seguiste en otro aparato).
     val toggleWatched: (List<Video>, Boolean) -> Unit = { videos, watched ->
         app.setWatched(meta, videos, watched)

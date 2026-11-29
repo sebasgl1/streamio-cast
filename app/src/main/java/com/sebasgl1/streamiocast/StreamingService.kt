@@ -301,7 +301,7 @@ class StreamingService : Service() {
         private const val CHANNEL = "streaming"
         private const val NOTIFICATION_ID = 42
         private const val EXTRA_TITLE = "title"
-        private const val ACTION_TOGGLE = "com.sebasgl1.streamiocast.TOGGLE"
+        const val ACTION_TOGGLE = "com.sebasgl1.streamiocast.TOGGLE"
         private const val ACTION_BACK = "com.sebasgl1.streamiocast.BACK"
         private const val ACTION_FORWARD = "com.sebasgl1.streamiocast.FORWARD"
         private const val ACTION_STOP = "com.sebasgl1.streamiocast.STOP"

@@ -1,5 +1,6 @@
 package com.sebasgl1.streamiocast.ui
 
+import com.sebasgl1.streamiocast.player.resumeRequest
 import android.app.Application
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -127,6 +128,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 fun HomeScreen(
     onOpen: (MetaItem) -> Unit,
     onResumePlayer: () -> Unit,
+    onResumeStream: (com.sebasgl1.streamiocast.player.PlaybackRequest) -> Unit,
     vm: HomeViewModel = viewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -144,6 +146,20 @@ fun HomeScreen(
                     item(key = "continuar") {
                         ContinueRow(
                             entries = continueList,
+                            onResume = { entry ->
+                                val session = app.session
+                                val request = entry.resumeRequest()
+                                when {
+                                    // Lo que ya suena (por ejemplo en el TV): se vuelve al reproductor.
+                                    session != null && session.isOpen && session.request.target.metaId == entry.target.metaId ->
+                                        onResumePlayer()
+                                    // Mismo stream, donde ibas (el siguiente episodio aún no tiene stream: ficha).
+                                    request != null && !entry.upNext -> onResumeStream(request)
+                                    else -> onOpen(
+                                        MetaItem(id = entry.target.metaId, type = entry.target.type, name = entry.target.name, poster = entry.target.poster),
+                                    )
+                                }
+                            },
                             onOpen = { meta ->
                                 // Si eso es lo que está sonando en el TV, se vuelve al reproductor.
                                 val session = app.session

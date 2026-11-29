@@ -120,6 +120,9 @@ class StremioApp : Application() {
     val session: PlaybackSession?
         get() = _session.value
 
+    /** La app está en ventana flotante (PiP). */
+    val pipMode = MutableStateFlow(false)
+
     /** Cada vez que la notificación pide abrir el reproductor, sube este contador. */
     private val _openPlayer = MutableStateFlow(0)
     val openPlayerRequests: StateFlow<Int> = _openPlayer

@@ -46,6 +46,19 @@ data class SavedSubtitle(
     }
 }
 
+/** El stream con el que lo estabas viendo: "Continuar" lo retoma sin volver a la lista. */
+@Serializable
+data class SavedStream(
+    val infoHash: String? = null,
+    val fileIdx: Int? = null,
+    val url: String? = null,
+    val filename: String? = null,
+    val trackers: List<String> = emptyList(),
+    val videoHash: String? = null,
+    val videoSize: Long? = null,
+    val bingeGroup: String? = null,
+)
+
 @Serializable
 data class WatchEntry(
     val target: WatchTarget,
@@ -59,6 +72,7 @@ data class WatchEntry(
     val hidden: Boolean = false,
     /** Episodio siguiente a uno que terminaste: sale en "Continuar viendo" aunque no lo hayas empezado. */
     val upNext: Boolean = false,
+    val lastStream: SavedStream? = null,
 ) {
     val progress: Float
         get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f

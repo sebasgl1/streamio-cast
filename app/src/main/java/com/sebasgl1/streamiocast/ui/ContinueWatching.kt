@@ -2,6 +2,12 @@
 
 package com.sebasgl1.streamiocast.ui
 
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -35,9 +41,14 @@ import com.sebasgl1.streamiocast.history.WatchEntry
 import com.sebasgl1.streamiocast.history.formatClock
 import com.sebasgl1.streamiocast.history.remainingLabel
 
-/** Fila de Inicio con lo que dejaste a medias. Mantén presionado para quitar algo. */
+/** Fila de Inicio con lo que dejaste a medias. Un toque sigue; mantén presionado para más opciones. */
 @Composable
-fun ContinueRow(entries: List<WatchEntry>, onOpen: (MetaItem) -> Unit, onRemove: (String) -> Unit) {
+fun ContinueRow(
+    entries: List<WatchEntry>,
+    onResume: (WatchEntry) -> Unit,
+    onOpen: (MetaItem) -> Unit,
+    onRemove: (String) -> Unit,
+) {
     val context = LocalContext.current
     Column {
         Text(
@@ -52,19 +63,35 @@ fun ContinueRow(entries: List<WatchEntry>, onOpen: (MetaItem) -> Unit, onRemove:
         ) {
             items(entries, key = { it.target.videoId }) { entry ->
                 val t = entry.target
+                var menu by remember { mutableStateOf(false) }
+                val meta = MetaItem(id = t.metaId, type = t.type, name = t.name, poster = t.poster)
                 Column(
                     Modifier
                         .width(128.dp)
                         .combinedClickable(
+                            // Un toque: sigue con el mismo stream donde ibas.
+                            onClick = { onResume(entry) },
+                            // Mantener: ver la ficha (otro stream, otro episodio) o quitarlo.
+                            onLongClick = { menu = true },
+                        ),
+                ) {
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Ver la ficha") },
                             onClick = {
-                                onOpen(MetaItem(id = t.metaId, type = t.type, name = t.name, poster = t.poster))
+                                menu = false
+                                onOpen(meta)
                             },
-                            onLongClick = {
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Quitar de Continuar viendo") },
+                            onClick = {
+                                menu = false
                                 onRemove(t.metaId)
                                 Toast.makeText(context, "Quitado de Continuar viendo", Toast.LENGTH_SHORT).show()
                             },
-                        ),
-                ) {
+                        )
+                    }
                     AsyncImage(
                         model = t.poster,
                         contentDescription = t.name,

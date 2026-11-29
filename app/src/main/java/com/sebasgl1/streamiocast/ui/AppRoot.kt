@@ -164,6 +164,10 @@ fun AppRoot() {
                         HomeScreen(
                             onOpen = { nav.navigate(detailRoute(it)) { launchSingleTop = true } },
                             onResumePlayer = { nav.navigate("player") { launchSingleTop = true } },
+                            onResumeStream = { request ->
+                                app.pendingPlayback = request
+                                nav.navigate("player") { launchSingleTop = true }
+                            },
                         )
                     }
                     composable("search") {
@@ -182,6 +186,13 @@ fun AppRoot() {
                         DetailScreen(
                             onBack = { nav.popBackStack() },
                             onStreams = { target -> nav.navigate(streamsRoute(target)) { launchSingleTop = true } },
+                            onResumeStream = { request ->
+                                val current = app.session
+                                if (current == null || !current.isOpen || !current.request.sameStreamAs(request)) {
+                                    app.pendingPlayback = request
+                                }
+                                nav.navigate("player") { launchSingleTop = true }
+                            },
                         )
                     }
                     composable(
