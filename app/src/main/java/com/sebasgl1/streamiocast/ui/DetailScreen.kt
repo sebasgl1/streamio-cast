@@ -123,7 +123,7 @@ fun DetailScreen(
 
     Box(Modifier.fillMaxSize()) {
         when {
-            meta != null -> DetailContent(meta, history, onStreams)
+            meta != null -> DetailContent(meta, history, onStreams, onResumeStream)
 
             state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
 
@@ -163,6 +163,7 @@ private fun DetailContent(
     meta: MetaItem,
     history: Map<String, WatchEntry>,
     onStreams: (WatchTarget) -> Unit,
+    onResumeStream: (com.sebasgl1.streamiocast.player.PlaybackRequest) -> Unit,
 ) {
     val seasons = remember(meta) { meta.videos.mapNotNull { it.season }.distinct().sorted() }
     // Lo que sale en "Continuar viendo" para esta serie: el episodio a medias o el siguiente.
