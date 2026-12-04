@@ -332,10 +332,12 @@ class PlaybackSession(private val app: StremioApp, val request: PlaybackRequest)
             // Notificación con controles; además mantiene viva la descarga con la pantalla apagada.
             StreamingService.start(app, request.title)
             try {
+                val infoHash = request.infoHash
+                val directUrl = request.url
                 val url = when {
-                    request.infoHash != null -> {
+                    infoHash != null -> {
                         val s = app.torrents.open(
-                            TorrentRequest(request.infoHash, request.fileIdx, request.filename, request.trackers),
+                            TorrentRequest(infoHash, request.fileIdx, request.filename, request.trackers),
                         ) { message -> _ui.update { it.copy(phase = PlayerPhase.Preparing(message)) } }
                         if (!isOpen) {
                             app.torrents.close(s)
@@ -350,7 +352,7 @@ class PlaybackSession(private val app: StremioApp, val request: PlaybackRequest)
                         server.localUrl(p)
                     }
 
-                    request.url != null -> request.url
+                    directUrl != null -> directUrl
 
                     else -> throw IllegalStateException("Este stream no trae ni torrent ni enlace.")
                 }
@@ -711,11 +713,12 @@ class PlaybackSession(private val app: StremioApp, val request: PlaybackRequest)
     private suspend fun videoFingerprint(s: TorrentStream?): Pair<String?, Long?> {
         if (request.videoHash != null) return request.videoHash to request.videoSize
         val fallback: Pair<String?, Long?> = null to (s?.length ?: request.videoSize)
+        val directUrl = request.url
         val result: Pair<String?, Long?>? = withTimeoutOrNull(HASH_TIMEOUT_MS) {
             try {
                 when {
                     s != null -> runInterruptible(Dispatchers.IO) { s.computeSubtitleHash() } to s.length
-                    request.url != null -> app.subtitles.remoteFingerprint(request.url)
+                    directUrl != null -> app.subtitles.remoteFingerprint(directUrl)
                     else -> null
                 }
             } catch (e: CancellationException) {

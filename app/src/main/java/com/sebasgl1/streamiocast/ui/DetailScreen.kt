@@ -316,9 +316,10 @@ private fun InfoBlock(meta: MetaItem, wide: Boolean) {
                 }
             }
         }
-        if (!meta.description.isNullOrBlank()) {
+        val description = meta.description
+        if (!description.isNullOrBlank()) {
             Text(
-                text = meta.description,
+                text = description,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(top = 16.dp),
             )
