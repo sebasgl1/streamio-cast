@@ -113,33 +113,27 @@ jobs:
           Set-Content -Path "$pack/vs/python312._pth" -Value "Scripts`r`nLib\site-packages`r`npython312.zip`r`n.`r`n" -NoNewline
           if (-not (Test-Path "$pack/vs/VSScript.dll")) { Get-ChildItem "$pack/vs" | Select-Object -First 50; throw "Falta VSScript.dll" }
 
-          # Filtro RIFE (ncnn/Vulkan) para VapourSynth.
+          # Filtro RIFE (ncnn/Vulkan) para VapourSynth: la DLL sale del release y los modelos del repo.
           $repo = "styler00dollar/VapourSynth-RIFE-ncnn-Vulkan"
-          $assets = gh release view --repo $repo --json assets --jq ".assets[].name"
-          Write-Host "Archivos del filtro RIFE:"; $assets | ForEach-Object { Write-Host "  $_" }
-          $asset = $assets | Where-Object { $_ -match "(?i)win" -and $_ -match "\.(7z|zip)$" } | Select-Object -First 1
-          if (-not $asset) { throw "No encontré la versión de Windows del filtro RIFE" }
-          gh release download --repo $repo --pattern $asset -D dl --clobber
-          7z x "dl/$asset" "-o$pack/rife" -y | Out-Null
-
-          $root = (Resolve-Path $pack).Path
-          $dll = Get-ChildItem "$pack/rife" -Recurse -Filter *.dll | Where-Object { $_.Name -match "(?i)rife" } | Select-Object -First 1
-          if (-not $dll) { Get-ChildItem -Recurse "$pack/rife" | Select-Object -First 60; throw "No encontré la DLL de RIFE" }
-          $models = Get-ChildItem "$pack/rife" -Recurse -Directory -Filter models | Select-Object -First 1
-          if (-not $models) { throw "El filtro RIFE no trae la carpeta models" }
-
-          # Solo los modelos v4 que usa la app (todos juntos pesan mucho).
-          $keep = "^rife-v4\.(6|1[5-9]|2[0-9])$"
-          $kept = Get-ChildItem $models.FullName -Directory | Where-Object { $_.Name -match $keep }
-          if ($kept.Count -gt 0) {
-            Get-ChildItem $models.FullName -Directory | Where-Object { $_.Name -notmatch $keep } | Remove-Item -Recurse -Force
+          gh release download --repo $repo --pattern "librife_windows_x86-64.dll" -D "$pack/rife" --clobber
+          if (-not (Test-Path "$pack/rife/librife_windows_x86-64.dll")) { throw "No encontré la DLL de RIFE para Windows" }
+          $models = @(
+            "rife-v4.26_ensembleFalse", "rife-v4.25_ensembleFalse", "rife-v4.25-lite_ensembleFalse",
+            "rife-v4.22_ensembleFalse", "rife-v4.22_lite_ensembleFalse", "rife-v4.18_ensembleFalse", "rife-v4.6_ensembleFalse"
+          )
+          git -c core.autocrlf=false clone --depth 1 --filter=blob:none --sparse "https://github.com/$repo" rifesrc
+          git -C rifesrc sparse-checkout set --no-cone ($models | ForEach-Object { "/models/$_/" })
+          New-Item -ItemType Directory -Force -Path "$pack/rife/models" | Out-Null
+          foreach ($m in $models) {
+            if (Test-Path "rifesrc/models/$m/flownet.param") { Copy-Item "rifesrc/models/$m" "$pack/rife/models/$m" -Recurse }
           }
-          Write-Host "Modelos:"; Get-ChildItem $models.FullName -Directory | ForEach-Object { Write-Host "  $($_.Name)" }
+          Write-Host "Modelos:"; Get-ChildItem "$pack/rife/models" -Directory | ForEach-Object { Write-Host "  $($_.Name)" }
+          if ((Get-ChildItem "$pack/rife/models" -Directory).Count -eq 0) { throw "No se copió ningún modelo" }
 
           $manifest = @{
             vsDir = "vs"
-            plugin = $dll.FullName.Substring($root.Length + 1).Replace("\", "/")
-            modelsDir = $models.FullName.Substring($root.Length + 1).Replace("\", "/")
+            plugin = "rife/librife_windows_x86-64.dll"
+            modelsDir = "rife/models"
           } | ConvertTo-Json
           Set-Content -Path "$pack/pack.json" -Value $manifest
           Get-Content "$pack/pack.json"

@@ -164,8 +164,13 @@ private fun SmoothnessSettings() {
                 LinearProgressIndicator(modifier = Modifier.widthIn(max = 500.dp).fillMaxWidth())
             }
             RifePack.State.Ready -> {
-                val model = remember(s) { DesktopApp.rife.pickModel()?.name ?: "?" }
+                val model = remember(s, prefs.rifeLite) { DesktopApp.rife.pickModel(prefs.rifeLite)?.name?.substringBefore('_') ?: "?" }
                 Text("Listo (modelo $model). Duplica los cuadros: 24 → 48 fps, 30 → 60 fps.", color = Good)
+                SwitchRow(
+                    "Modelo liviano",
+                    "Menos exigente con la tarjeta (recomendado en la RTX 3070 o si el vídeo se traba).",
+                    prefs.rifeLite,
+                ) { prefs.rifeLite = it }
                 SwitchRow(
                     "IA + Super Resolution (experimental)",
                     "Después de RIFE los cuadros vuelven a la tarjeta para que NVIDIA los escale. Pide más a la GPU: " +

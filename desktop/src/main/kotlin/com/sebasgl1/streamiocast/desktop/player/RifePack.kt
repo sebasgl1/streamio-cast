@@ -130,16 +130,16 @@ class RifePack(dataDir: File) {
 
     private val modelsDir: File get() = File(dir, manifestValue("modelsDir") ?: "rife/models")
 
-    /** El modelo a usar: el más nuevo de los conocidos que traiga el paquete. */
-    fun pickModel(): File? {
+    /** El modelo a usar: el más nuevo de los conocidos que traiga el paquete ([lite] = más liviano). */
+    fun pickModel(lite: Boolean = false): File? {
         val models = modelsDir.listFiles()?.filter { it.isDirectory } ?: return null
-        for (name in PREFERRED_MODELS) models.firstOrNull { it.name == name }?.let { return it }
+        for (name in if (lite) LITE_MODELS else PREFERRED_MODELS) models.firstOrNull { it.name == name }?.let { return it }
         return models.filter { it.name.startsWith("rife-v4") }.maxByOrNull { it.name } ?: models.firstOrNull()
     }
 
     /** Escribe el script de VapourSynth que mpv usa para duplicar los cuadros. */
-    fun writeScript(sessionDir: File): File {
-        val model = pickModel() ?: throw IOException("el paquete no trae modelos de RIFE")
+    fun writeScript(sessionDir: File, lite: Boolean = false): File {
+        val model = pickModel(lite) ?: throw IOException("el paquete no trae modelos de RIFE")
         val script = File(sessionDir, "rife.vpy")
         script.writeText(
             """
@@ -177,6 +177,12 @@ class RifePack(dataDir: File) {
         const val URL = "https://github.com/sebasgl1/streamio-cast/releases/download/rife-pack-$VERSION/rife-pack-win64.zip"
 
         /** Del más nuevo al más viejo (los nombres de carpeta del filtro RIFE ncnn). */
-        val PREFERRED_MODELS = listOf("rife-v4.26", "rife-v4.25", "rife-v4.22", "rife-v4.18", "rife-v4.15", "rife-v4.6")
+        val PREFERRED_MODELS = listOf(
+            "rife-v4.26_ensembleFalse", "rife-v4.25_ensembleFalse", "rife-v4.22_ensembleFalse",
+            "rife-v4.18_ensembleFalse", "rife-v4.6_ensembleFalse",
+        )
+
+        /** Más livianos (para la RTX 3070 o vídeos pesados). */
+        val LITE_MODELS = listOf("rife-v4.22_lite_ensembleFalse", "rife-v4.25-lite_ensembleFalse", "rife-v4.6_ensembleFalse")
     }
 }

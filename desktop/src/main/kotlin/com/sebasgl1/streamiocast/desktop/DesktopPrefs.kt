@@ -49,6 +49,11 @@ class DesktopPrefs(private val store: KeyValueStore) {
         get() = store.getBoolean("aiWithVsr", true)
         set(v) = store.edit().putBoolean("aiWithVsr", v).apply().also { changed() }
 
+    /** Modelo de RIFE más liviano (para tarjetas más modestas o vídeos pesados). */
+    var rifeLite: Boolean
+        get() = store.getBoolean("rifeLite", false)
+        set(v) = store.edit().putBoolean("rifeLite", v).apply().also { changed() }
+
     /** Pantalla completa al abrir el reproductor. */
     var fullscreen: Boolean
         get() = store.getBoolean("fullscreen", true)
