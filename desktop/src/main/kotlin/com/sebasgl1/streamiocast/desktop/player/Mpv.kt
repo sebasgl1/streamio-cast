@@ -32,6 +32,8 @@ data class MpvSession(
     val hdrDisplay: Boolean,
     val rtxHdr: Boolean,
     val smooth: String,
+    /** Fluidez IA + Super Resolution (experimental). */
+    val aiVsr: Boolean = false,
 ) {
     fun toJson(statusFile: File, commandFile: File): String = buildJsonObject {
         put("title", title)
@@ -50,6 +52,7 @@ data class MpvSession(
         put("hdrDisplay", hdrDisplay)
         put("rtxHdr", rtxHdr)
         put("smooth", smooth)
+        put("aiVsr", aiVsr)
         put("statusFile", statusFile.absolutePath)
         put("commandFile", commandFile.absolutePath)
     }.toString()

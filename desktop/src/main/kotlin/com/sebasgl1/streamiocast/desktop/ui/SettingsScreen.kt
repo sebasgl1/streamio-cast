@@ -166,12 +166,13 @@ private fun SmoothnessSettings() {
             RifePack.State.Ready -> {
                 val model = remember(s) { DesktopApp.rife.pickModel()?.name ?: "?" }
                 Text("Listo (modelo $model). Duplica los cuadros: 24 → 48 fps, 30 → 60 fps.", color = Good)
-                Text(
-                    "Con la IA no se usa Super Resolution al mismo tiempo. En la RTX 3070 va bien hasta 1080p; " +
-                        "en 4K puede no alcanzar.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                SwitchRow(
+                    "IA + Super Resolution (experimental)",
+                    "Después de RIFE los cuadros vuelven a la tarjeta para que NVIDIA los escale. Pide más a la GPU: " +
+                        "en la 5070 debería ir bien en 1080p; en la 3070 puede no alcanzar. Si no funciona, queda solo la IA.",
+                    prefs.aiWithVsr && prefs.vsr,
+                    enabled = prefs.vsr,
+                ) { prefs.aiWithVsr = it }
                 TextButton(onClick = { DesktopApp.rife.uninstall() }) { Text("Borrar el paquete de IA") }
             }
             is RifePack.State.Failed -> {

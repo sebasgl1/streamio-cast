@@ -306,6 +306,7 @@ class PlayerController(private val app: DesktopApp) {
             hdrDisplay = app.prefs.hdrDisplay,
             rtxHdr = app.prefs.rtxHdr,
             smooth = app.prefs.smoothness.name,
+            aiVsr = app.prefs.vsr && app.prefs.aiWithVsr,
         )
     }
 

@@ -41,6 +41,14 @@ class DesktopPrefs(private val store: KeyValueStore) {
         get() = runCatching { Smoothness.valueOf(store.getString("smoothness", null) ?: "OFF") }.getOrDefault(Smoothness.OFF)
         set(v) = store.edit().putString("smoothness", v.name).apply().also { changed() }
 
+    /**
+     * Con la fluidez IA, intentar también Super Resolution (experimental): los cuadros de RIFE se
+     * vuelven a subir a la tarjeta para que el filtro de NVIDIA los escale.
+     */
+    var aiWithVsr: Boolean
+        get() = store.getBoolean("aiWithVsr", true)
+        set(v) = store.edit().putBoolean("aiWithVsr", v).apply().also { changed() }
+
     /** Pantalla completa al abrir el reproductor. */
     var fullscreen: Boolean
         get() = store.getBoolean("fullscreen", true)

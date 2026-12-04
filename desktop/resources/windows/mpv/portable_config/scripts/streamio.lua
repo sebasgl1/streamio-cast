@@ -132,11 +132,15 @@ end
 
 local function apply_nvidia()
     mp.command("no-osd vf remove @rtx")
+    mp.command("no-osd vf remove @rtxup")
     local vp = mp.get_property_native("video-params")
     if not vp or not vp.w or vp.w == 0 then return end
 
-    if session.smooth == "AI" then
-        note("vsr", "Con la fluidez IA no se usa Super Resolution (los cuadros pasan por el procesador).")
+    -- Con la fluidez IA los cuadros salen de RIFE en la memoria del PC: para escalarlos con NVIDIA
+    -- hay que volver a subirlos a la tarjeta (hwupload) antes del filtro d3d11vpp.
+    local ai = session.smooth == "AI"
+    if ai and not session.aiVsr then
+        note("vsr", "Fluidez IA sin Super Resolution (actívala en Ajustes → IA + Super Resolution).")
         return
     end
 
@@ -177,13 +181,26 @@ local function apply_nvidia()
     end
     spec = spec .. table.concat(parts, ":")
 
+    if ai then
+        local _, uperr = mp.command_native({ "vf", "append", "@rtxup:hwupload" })
+        if uperr then
+            note("vsr", "No se pudo subir los cuadros de la IA a la tarjeta (" .. tostring(uperr) .. "): queda solo la IA.")
+            return
+        end
+    end
     local ok, err = mp.command_native({ "vf", "append", spec })
     if ok == nil and err then
-        note("vsr", "mpv no aceptó el filtro de NVIDIA (" .. tostring(err) .. "). Revisa que el driver esté al día.")
+        mp.command("no-osd vf remove @rtxup")
+        if ai then
+            note("vsr", "Super Resolution no funcionó junto con la IA (" .. tostring(err) .. "): queda solo la IA.")
+        else
+            note("vsr", "mpv no aceptó el filtro de NVIDIA (" .. tostring(err) .. "). Revisa que el driver esté al día.")
+        end
     else
         local what = {}
         if scale > 1 then table.insert(what, string.format("Super Resolution x%.1f", scale)) end
         if want_hdr then table.insert(what, "Video HDR") end
+        if ai then table.insert(what, "fluidez IA") end
         note("vsr", "RTX activo: " .. table.concat(what, " + "))
     end
 end
