@@ -62,19 +62,9 @@ jobs:
       # --- libtorrent4j: copia de la DLL junto a la app (por si cambia el .jar) ------------------
       - name: Copiar la DLL de libtorrent4j
         run: |
-          gradle :desktop:dependencies --configuration runtimeClasspath --no-daemon -q | Out-Null
-          # setup-gradle puede mover la carpeta de Gradle (GRADLE_USER_HOME).
-          $gradleHome = if ($env:GRADLE_USER_HOME) { $env:GRADLE_USER_HOME } else { "$env:USERPROFILE\.gradle" }
-          Write-Host "Gradle: $gradleHome"
-          $jar = Get-ChildItem -Path "$gradleHome\caches" -Recurse -Filter "libtorrent4j-windows-*.jar" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $jar) { throw "No encontré libtorrent4j-windows" }
-          New-Item -ItemType Directory -Force -Path lt | Out-Null
-          Copy-Item $jar.FullName lt/lt.zip
-          Expand-Archive lt/lt.zip -DestinationPath lt/x -Force
-          $dll = Get-ChildItem lt/x -Recurse -Filter "libtorrent4j.dll" | Select-Object -First 1
-          if (-not $dll) { Get-ChildItem -Recurse lt/x; throw "El .jar no trae libtorrent4j.dll" }
-          Write-Host "DLL: $($dll.FullName.Substring((Resolve-Path lt/x).Path.Length))"
-          Copy-Item $dll.FullName desktop/resources/windows/libtorrent4j.dll
+          gradle :desktop:copyLibtorrentDll --no-daemon
+          if (-not (Test-Path desktop/resources/windows/libtorrent4j.dll)) { throw "No quedó libtorrent4j.dll" }
+          Get-Item desktop/resources/windows/libtorrent4j.dll
 
       - name: Compilar instalador y versión portátil
         run: |

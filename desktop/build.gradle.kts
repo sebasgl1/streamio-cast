@@ -48,6 +48,17 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
+// Copia la DLL de libtorrent4j (viene dentro de un .jar) junto a los recursos de la app.
+val copyLibtorrentDll by tasks.registering(Copy::class) {
+    val runtime = configurations.named("runtimeClasspath")
+    from({ runtime.get().filter { it.name.startsWith("libtorrent4j-windows") }.map { zipTree(it) } }) {
+        include("**/libtorrent4j.dll")
+        eachFile { path = name }
+    }
+    includeEmptyDirs = false
+    into(layout.projectDirectory.dir("resources/windows"))
+}
+
 compose.desktop {
     application {
         mainClass = "com.sebasgl1.streamiocast.desktop.MainKt"
