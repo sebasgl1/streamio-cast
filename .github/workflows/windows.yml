@@ -1,0 +1,159 @@
+name: Build Windows
+
+# Streamio Cast para Windows: la app (Compose) + mpv + uosc, publicada como instalador .msi y como
+# .zip portátil. Los releases de Windows NUNCA son "latest": ese lugar es del APK de Android (el
+# actualizador de la app de Android lo busca ahí).
+on:
+  push:
+    branches: [main]
+    paths:
+      - "desktop/**"
+      - "core/**"
+      - ".github/workflows/windows.yml"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      # --- mpv (compilación de shinchiro, x86-64-v3: CPUs de 2013 en adelante) ---------------
+      - name: Bajar mpv
+        run: |
+          $dest = "desktop/resources/windows/mpv"
+          New-Item -ItemType Directory -Force -Path dl | Out-Null
+          gh release download --repo shinchiro/mpv-winbuild-cmake --pattern "mpv-x86_64-v3-*.7z" -D dl --clobber
+          $archive = Get-ChildItem dl -Filter "mpv-x86_64-v3-*.7z" | Select-Object -First 1
+          if (-not $archive) { throw "No encontré mpv en los releases de shinchiro" }
+          Write-Host "mpv: $($archive.Name)"
+          7z x $archive.FullName "-o$dest" -y | Out-Null
+          if (-not (Test-Path "$dest/mpv.exe")) { Get-ChildItem -Recurse $dest | Select-Object -First 40; throw "Falta mpv.exe" }
+
+      # --- uosc (controles modernos para mpv) ----------------------------------------------------
+      - name: Bajar uosc
+        run: |
+          $config = "desktop/resources/windows/mpv/portable_config"
+          gh release download --repo tomasklaen/uosc --pattern "uosc.zip" -D dl --clobber
+          Expand-Archive -Path dl/uosc.zip -DestinationPath $config -Force
+          if (-not (Test-Path "$config/scripts/uosc")) { Get-ChildItem -Recurse $config | Select-Object -First 40; throw "uosc no quedó en scripts/" }
+
+      # --- libtorrent4j: copia de la DLL junto a la app (por si cambia el .jar) ------------------
+      - name: Copiar la DLL de libtorrent4j
+        run: |
+          gradle :desktop:dependencies --configuration runtimeClasspath --no-daemon -q | Out-Null
+          $jar = Get-ChildItem -Path "$env:USERPROFILE\.gradle\caches" -Recurse -Filter "libtorrent4j-windows-*.jar" | Select-Object -First 1
+          if (-not $jar) { throw "No encontré libtorrent4j-windows" }
+          New-Item -ItemType Directory -Force -Path lt | Out-Null
+          Copy-Item $jar.FullName lt/lt.zip
+          Expand-Archive lt/lt.zip -DestinationPath lt/x -Force
+          $dll = Get-ChildItem lt/x -Recurse -Filter "libtorrent4j.dll" | Select-Object -First 1
+          if (-not $dll) { Get-ChildItem -Recurse lt/x; throw "El .jar no trae libtorrent4j.dll" }
+          Write-Host "DLL: $($dll.FullName.Substring((Resolve-Path lt/x).Path.Length))"
+          Copy-Item $dll.FullName desktop/resources/windows/libtorrent4j.dll
+
+      - name: Compilar instalador y versión portátil
+        run: |
+          gradle :desktop:packageMsi :desktop:createDistributable -PbuildNumber=${{ github.run_number }} --no-daemon --stacktrace
+          $msi = Get-ChildItem desktop/build/compose/binaries/main/msi -Filter *.msi | Select-Object -First 1
+          Copy-Item $msi.FullName Streamio-Cast-Windows.msi
+          Compress-Archive -Path "desktop/build/compose/binaries/main/app/Streamio Cast" -DestinationPath Streamio-Cast-Windows.zip
+          Get-ChildItem Streamio-Cast-Windows.*
+
+      - name: Publicar release de Windows
+        run: |
+          $tag = "windows-v1.0.${{ github.run_number }}"
+          $prev = git describe --tags --abbrev=0 --match "windows-v*" 2>$null
+          if ($LASTEXITCODE -ne 0 -or -not $prev) { $range = "-1" } else { $range = "$prev..HEAD" }
+          $global:LASTEXITCODE = 0
+          $notes = git log --no-merges --format="- %s" $range -- desktop core .github/workflows/windows.yml | Select-Object -First 30
+          if (-not $notes) { $notes = git log -1 --format="- %s" }
+          $notes | Set-Content notes.txt
+          Get-Content notes.txt
+          gh release create $tag Streamio-Cast-Windows.msi Streamio-Cast-Windows.zip `
+            --title "Streamio Cast para Windows $tag" `
+            --notes-file notes.txt `
+            --latest=false
+
+      # --- Fluidez IA (RIFE gratis): se arma una sola vez por versión del paquete ----------------
+      # VapourSynth portátil (R72 + Python 3.12 embebido) + filtro RIFE ncnn/Vulkan + modelos.
+      - name: Publicar el paquete de fluidez IA si falta
+        # Si falla, la app igual queda publicada (la fluidez IA es opcional).
+        continue-on-error: true
+        env:
+          RIFE_PACK: "1"
+        run: |
+          $tag = "rife-pack-$env:RIFE_PACK"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) { Write-Host "El paquete $tag ya está publicado."; exit 0 }
+          $global:LASTEXITCODE = 0
+
+          $pack = "rifepack"
+          New-Item -ItemType Directory -Force -Path "$pack/vs", "$pack/rife" | Out-Null
+
+          # Python embebido + VapourSynth portátil en la misma carpeta.
+          Invoke-WebRequest "https://www.python.org/ftp/python/3.12.9/python-3.12.9-embed-amd64.zip" -OutFile dl/python.zip
+          Expand-Archive dl/python.zip -DestinationPath "$pack/vs" -Force
+          gh release download R72 --repo vapoursynth/vapoursynth --pattern "VapourSynth64-Portable-R72.zip" -D dl --clobber
+          Expand-Archive dl/VapourSynth64-Portable-R72.zip -DestinationPath "$pack/vs" -Force
+          Set-Content -Path "$pack/vs/python312._pth" -Value "Scripts`r`nLib\site-packages`r`npython312.zip`r`n.`r`n" -NoNewline
+          if (-not (Test-Path "$pack/vs/VSScript.dll")) { Get-ChildItem "$pack/vs" | Select-Object -First 50; throw "Falta VSScript.dll" }
+
+          # Filtro RIFE (ncnn/Vulkan) para VapourSynth.
+          $repo = "styler00dollar/VapourSynth-RIFE-ncnn-Vulkan"
+          $assets = gh release view --repo $repo --json assets --jq ".assets[].name"
+          Write-Host "Archivos del filtro RIFE:"; $assets | ForEach-Object { Write-Host "  $_" }
+          $asset = $assets | Where-Object { $_ -match "(?i)win" -and $_ -match "\.(7z|zip)$" } | Select-Object -First 1
+          if (-not $asset) { throw "No encontré la versión de Windows del filtro RIFE" }
+          gh release download --repo $repo --pattern $asset -D dl --clobber
+          7z x "dl/$asset" "-o$pack/rife" -y | Out-Null
+
+          $root = (Resolve-Path $pack).Path
+          $dll = Get-ChildItem "$pack/rife" -Recurse -Filter *.dll | Where-Object { $_.Name -match "(?i)rife" } | Select-Object -First 1
+          if (-not $dll) { Get-ChildItem -Recurse "$pack/rife" | Select-Object -First 60; throw "No encontré la DLL de RIFE" }
+          $models = Get-ChildItem "$pack/rife" -Recurse -Directory -Filter models | Select-Object -First 1
+          if (-not $models) { throw "El filtro RIFE no trae la carpeta models" }
+
+          # Solo los modelos v4 que usa la app (todos juntos pesan mucho).
+          $keep = "^rife-v4\.(6|1[5-9]|2[0-9])$"
+          $kept = Get-ChildItem $models.FullName -Directory | Where-Object { $_.Name -match $keep }
+          if ($kept.Count -gt 0) {
+            Get-ChildItem $models.FullName -Directory | Where-Object { $_.Name -notmatch $keep } | Remove-Item -Recurse -Force
+          }
+          Write-Host "Modelos:"; Get-ChildItem $models.FullName -Directory | ForEach-Object { Write-Host "  $($_.Name)" }
+
+          $manifest = @{
+            vsDir = "vs"
+            plugin = $dll.FullName.Substring($root.Length + 1).Replace("\", "/")
+            modelsDir = $models.FullName.Substring($root.Length + 1).Replace("\", "/")
+          } | ConvertTo-Json
+          Set-Content -Path "$pack/pack.json" -Value $manifest
+          Get-Content "$pack/pack.json"
+
+          Compress-Archive -Path "$pack/*" -DestinationPath rife-pack-win64.zip
+          Get-ChildItem rife-pack-win64.zip
+          gh release create $tag rife-pack-win64.zip `
+            --title "Fluidez IA para Windows (paquete $env:RIFE_PACK, lo baja la app)" `
+            --notes "VapourSynth R72 portátil + filtro RIFE ncnn/Vulkan + modelos. Streamio Cast para Windows lo baja solo la primera vez que eliges Fluidez → IA." `
+            --prerelease --latest=false

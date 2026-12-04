@@ -1,6 +1,5 @@
 package com.sebasgl1.streamiocast.torrent
 
-import android.content.Context
 import com.sebasgl1.streamiocast.stream.StreamSource
 import com.sebasgl1.streamiocast.stream.mimeTypeFor
 import com.sebasgl1.streamiocast.subtitles.HASH_CHUNK
@@ -48,11 +47,11 @@ data class TorrentStats(
  * Motor de torrents (libtorrent vía libtorrent4j). Descarga solo el archivo elegido, en orden,
  * y prioriza con "deadlines" las piezas que el reproductor está pidiendo, así adelantar funciona.
  */
-class TorrentEngine(context: Context) {
+class TorrentEngine(workDir: File) {
 
     // Almacenamiento interno: el "externo" (Android/data) pasa por FUSE en muchos equipos
     // y ahí libtorrent puede fallar al escribir.
-    private val saveDir = File(context.noBackupFilesDir, "torrents")
+    private val saveDir = File(workDir, "torrents")
     private val session = SessionManager(false)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -121,7 +120,7 @@ class TorrentEngine(context: Context) {
                 val free = saveDir.usableSpace
                 if (!hasRoomFor(fileSize, free)) {
                     throw IOException(
-                        "No hay espacio suficiente: el vídeo pesa ${formatBytes(fileSize)} y en el celular " +
+                        "No hay espacio suficiente: el vídeo pesa ${formatBytes(fileSize)} y solo " +
                             "quedan ${formatBytes(free)} libres. Libera espacio o elige un stream más liviano.",
                     )
                 }

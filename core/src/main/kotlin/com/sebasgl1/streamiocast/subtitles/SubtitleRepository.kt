@@ -1,6 +1,6 @@
 package com.sebasgl1.streamiocast.subtitles
 
-import android.net.Uri
+import com.sebasgl1.streamiocast.platform.urlEncode
 import com.sebasgl1.streamiocast.data.AddonRepository
 import com.sebasgl1.streamiocast.data.AppJson
 import com.sebasgl1.streamiocast.data.Http
@@ -42,9 +42,9 @@ class SubtitleRepository(private val addons: AddonRepository) {
         val extra = buildList {
             videoHash?.let { add("videoHash=$it") }
             videoSize?.let { add("videoSize=$it") }
-            filename?.let { add("filename=" + Uri.encode(it)) }
+            filename?.let { add("filename=" + urlEncode(it)) }
         }.joinToString("&")
-        val path = "subtitles/${Uri.encode(type)}/${Uri.encode(id, ":")}" +
+        val path = "subtitles/${urlEncode(type)}/${urlEncode(id, ":")}" +
             (if (extra.isNotEmpty()) "/$extra" else "") + ".json"
 
         val fromAddons = bases.map { (base, name) ->

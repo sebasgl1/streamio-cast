@@ -24,11 +24,11 @@ class StremioApp : Application() {
         private set
 
     /** Se crean al primer uso: la sesión de torrents no arranca hasta que reproduces algo. */
-    val torrents: TorrentEngine by lazy { TorrentEngine(this) }
+    val torrents: TorrentEngine by lazy { TorrentEngine(noBackupFilesDir) }
     val streamServer: LocalStreamServer by lazy { LocalStreamServer() }
     val subtitles: SubtitleRepository by lazy { SubtitleRepository(repo) }
-    val playbackPrefs: PlaybackPrefs by lazy { PlaybackPrefs(this) }
-    val history: WatchHistory by lazy { WatchHistory(this) }
+    val playbackPrefs: PlaybackPrefs by lazy { PlaybackPrefs(com.sebasgl1.streamiocast.platform.SharedPrefsStore(this, "playback")) }
+    val history: WatchHistory by lazy { WatchHistory(filesDir) }
     val sync: StremioSync by lazy { StremioSync(repo, history) }
     val compat: CompatMemory by lazy { CompatMemory(this) }
     val updates: com.sebasgl1.streamiocast.update.UpdateController by lazy {
@@ -161,7 +161,7 @@ class StremioApp : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashReporter.install(this)
-        repo = AddonRepository(this)
+        repo = AddonRepository(com.sebasgl1.streamiocast.platform.SharedPrefsStore(this, "streamio"))
         // Restos de una conversión que quedó a medias (la app se cerró): se borran.
         Thread { com.sebasgl1.streamiocast.transcode.cleanUpConversions(this) }.start()
         // El APK de una actualización ya instalada sobra.

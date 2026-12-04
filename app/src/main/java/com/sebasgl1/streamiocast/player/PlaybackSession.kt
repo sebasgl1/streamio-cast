@@ -1170,7 +1170,7 @@ class PlaybackSession(private val app: StremioApp, val request: PlaybackRequest)
     }
 
     /**
-     * El conversor no viene en el APK: la primera vez se baja (unos 26 MB) y luego se carga.
+     * El conversor no viene en el APK: la primera vez se baja (unos 12 MB) y luego se carga.
      * Devuelve false (y lo explica en pantalla) si no se pudo.
      */
     private suspend fun ensureConverter(): Boolean {

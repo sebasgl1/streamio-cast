@@ -1,7 +1,7 @@
 package com.sebasgl1.streamiocast.data
 
-import android.content.Context
-import android.net.Uri
+import com.sebasgl1.streamiocast.platform.KeyValueStore
+import com.sebasgl1.streamiocast.platform.urlEncode
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -23,9 +23,8 @@ import java.io.IOException
  * Guarda los addons del usuario y habla con ellos (protocolo de addons de Stremio)
  * y con la API de cuentas de Stremio para importarlos.
  */
-class AddonRepository(context: Context) {
+class AddonRepository(private val prefs: KeyValueStore) {
 
-    private val prefs = context.getSharedPreferences("streamio", Context.MODE_PRIVATE)
     private val http = Http()
 
     private val _addons = MutableStateFlow(loadAddons())
@@ -126,10 +125,10 @@ class AddonRepository(context: Context) {
     // --- Protocolo de addons --------------------------------------------------------
 
     suspend fun fetchCatalog(addon: Addon, catalog: CatalogDef, search: String? = null): List<MetaItem> {
-        val type = Uri.encode(catalog.type)
-        val id = Uri.encode(catalog.id)
+        val type = urlEncode(catalog.type)
+        val id = urlEncode(catalog.id)
         val path = if (search != null) {
-            "catalog/$type/$id/search=${Uri.encode(search)}.json"
+            "catalog/$type/$id/search=${urlEncode(search)}.json"
         } else {
             "catalog/$type/$id.json"
         }
@@ -141,7 +140,7 @@ class AddonRepository(context: Context) {
     suspend fun fetchMeta(type: String, id: String): MetaItem? {
         val candidates = _addons.value.filter { it.manifest.supports("meta", type, id) }
         for (addon in candidates) {
-            val url = "${addon.baseUrl}/meta/${Uri.encode(type)}/${Uri.encode(id, ":")}.json"
+            val url = "${addon.baseUrl}/meta/${urlEncode(type)}/${urlEncode(id, ":")}.json"
             val meta = runCatching {
                 AppJson.decodeFromString<MetaResponse>(http.get(url)).meta
             }.getOrNull()
@@ -159,7 +158,7 @@ class AddonRepository(context: Context) {
 
         val responses = targets.map { addon ->
             async {
-                val url = "${addon.baseUrl}/stream/${Uri.encode(type)}/${Uri.encode(id, ":")}.json"
+                val url = "${addon.baseUrl}/stream/${urlEncode(type)}/${urlEncode(id, ":")}.json"
                 val streams = runCatching {
                     AppJson.decodeFromString<StreamsResponse>(http.get(url)).streams
                 }.getOrNull()

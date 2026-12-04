@@ -154,14 +154,14 @@ fun castProfileFor(modelName: String?, muted: Set<AudioCodec> = emptySet()): Cas
 // --- Audio: lo que decide si suena ------------------------------------------------------
 
 /** Veredicto del audio para un aparato: mudo seguro, dudoso o bien. */
-internal data class AudioCheck(val verdict: Verdict, val reason: String?)
+data class AudioCheck(val verdict: Verdict, val reason: String?)
 
 /**
  * [playable]: audios que el aparato reproduce seguro. [silent]: que seguro no (o que ya sonaron
  * mudos). El resto, dudoso. El TV usa la primera pista del archivo y el nombre no dice el orden:
  * si trae una buena y una mala, queda dudoso.
  */
-internal fun checkAudio(
+fun checkAudio(
     audio: Set<AudioCodec>,
     playable: Set<AudioCodec>,
     silent: Set<AudioCodec>,
@@ -196,25 +196,25 @@ internal fun checkAudio(
 }
 
 /** Audios que el TV reproduce y los que no, según su perfil. */
-internal fun TvProfile.playableAudio(): Set<AudioCodec> = buildSet {
+fun TvProfile.playableAudio(): Set<AudioCodec> = buildSet {
     addAll(listOf(AudioCodec.AAC, AudioCodec.MP3, AudioCodec.AC3, AudioCodec.EAC3))
     if (dts == Support.YES) add(AudioCodec.DTS)
     removeAll(muted)
 }
 
-internal fun TvProfile.silentAudio(): Set<AudioCodec> = buildSet {
+fun TvProfile.silentAudio(): Set<AudioCodec> = buildSet {
     addAll(muted)
     if (dts == Support.NO) add(AudioCodec.DTS)
     add(AudioCodec.TRUEHD)
 }
 
-internal fun CastProfile.playableAudio(): Set<AudioCodec> = buildSet {
+fun CastProfile.playableAudio(): Set<AudioCodec> = buildSet {
     addAll(listOf(AudioCodec.AAC, AudioCodec.MP3))
     if (advanced) addAll(listOf(AudioCodec.AC3, AudioCodec.EAC3))
     removeAll(muted)
 }
 
-internal fun CastProfile.silentAudio(): Set<AudioCodec> = buildSet {
+fun CastProfile.silentAudio(): Set<AudioCodec> = buildSet {
     addAll(muted)
     add(AudioCodec.TRUEHD)
 }

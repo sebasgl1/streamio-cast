@@ -9,7 +9,7 @@ import java.io.IOException
 import java.util.zip.ZipInputStream
 
 /**
- * El conversor (FFmpeg) no viene dentro del APK: ocupa unos 26 MB y solo hace falta al convertir.
+ * El conversor (FFmpeg) no viene dentro del APK: ocupa unos 26 MB (12 MB al bajarlo) y solo hace falta al convertir.
  * Se baja una sola vez desde los Releases del repo y se carga desde la carpeta privada de la app.
  *
  * FFmpegKit carga sus librerías con System.loadLibrary (que solo busca dentro del APK). Con la
@@ -23,7 +23,7 @@ object FfmpegLibs {
         "https://github.com/sebasgl1/streamio-cast/releases/download/ffmpeg-libs-$VERSION/ffmpeg-arm64-v8a.zip"
 
     /** Tamaño aproximado, para avisar antes de bajarlo. */
-    const val APPROX_MB = 26
+    const val APPROX_MB = 12
 
     @Volatile
     private var loaded: Result<Unit>? = null

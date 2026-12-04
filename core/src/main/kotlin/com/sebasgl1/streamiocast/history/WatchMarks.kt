@@ -1,8 +1,8 @@
 package com.sebasgl1.streamiocast.history
 
-import com.sebasgl1.streamiocast.StremioApp
 import com.sebasgl1.streamiocast.data.MetaItem
 import com.sebasgl1.streamiocast.data.ProgressInput
+import com.sebasgl1.streamiocast.data.StremioSync
 import com.sebasgl1.streamiocast.data.Video
 import com.sebasgl1.streamiocast.player.nextEpisodeVideo
 
@@ -33,7 +33,7 @@ fun watchTargetFor(meta: MetaItem, video: Video?): WatchTarget = if (video == nu
  * película. Con episodios: al marcar, el siguiente sin empezar queda en "Continuar viendo"; al
  * desmarcar, vuelven a empezar desde cero. También se sube a tu cuenta de Stremio.
  */
-fun StremioApp.setWatched(meta: MetaItem, videos: List<Video>, watched: Boolean) {
+fun markWatched(history: WatchHistory, sync: StremioSync, meta: MetaItem, videos: List<Video>, watched: Boolean) {
     val targets = if (videos.isEmpty()) listOf(watchTargetFor(meta, null)) else videos.map { watchTargetFor(meta, it) }
     for (t in targets) {
         history.update(t) {

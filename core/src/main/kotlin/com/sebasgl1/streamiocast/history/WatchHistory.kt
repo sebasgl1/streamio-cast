@@ -1,6 +1,5 @@
 package com.sebasgl1.streamiocast.history
 
-import android.content.Context
 import com.sebasgl1.streamiocast.data.AppJson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -83,8 +82,8 @@ data class WatchEntry(
  * Se guarda en un JSON en el almacenamiento interno de la app.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class WatchHistory(context: Context) {
-    private val file = File(context.filesDir, "seguimiento.json")
+class WatchHistory(dataDir: File) {
+    private val file = File(dataDir, "seguimiento.json")
     private val writer = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val serializer = ListSerializer(WatchEntry.serializer())
 

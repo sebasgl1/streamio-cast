@@ -1,0 +1,287 @@
+-- Puente entre Streamio Cast y mpv.
+--
+-- La app escribe la "sesión" (subtítulos bajados, ajustes de NVIDIA, fluidez) en un JSON y pasa su
+-- ruta en la variable STREAMIO_SESSION. Este script:
+--   * carga los subtítulos de internet con su nombre e idioma, y elige el correcto;
+--   * activa RTX Video Super Resolution / RTX Video HDR con el filtro d3d11vpp de mpv;
+--   * escribe cada segundo el estado (posición, pausa, fin, pistas elegidas) en un archivo que la
+--     app lee para guardar dónde vas, sincronizar con Stremio y pasar al siguiente episodio;
+--   * lee las órdenes de la app (cargar el siguiente episodio, mostrar un aviso, cerrar).
+
+local mp = require 'mp'
+local utils = require 'mp.utils'
+local msg = require 'mp.msg'
+
+local session_path = os.getenv("STREAMIO_SESSION")
+if not session_path or session_path == "" then
+    return -- mpv abierto a mano: el script no hace nada
+end
+
+local session = {}
+local status = { pos = 0, duration = 0, paused = false, ended = false, want_next = false, notes = {} }
+local last_command = 0
+local subs_added_for = nil
+
+-- --- Utilidades ----------------------------------------------------------------------
+
+local function read_file(path)
+    local f = io.open(path, "rb")
+    if not f then return nil end
+    local text = f:read("*a")
+    f:close()
+    return text
+end
+
+local function write_atomic(path, text)
+    local tmp = path .. ".tmp"
+    local f = io.open(tmp, "wb")
+    if not f then return end
+    f:write(text)
+    f:close()
+    -- En Windows rename no reemplaza: primero se borra el anterior.
+    os.remove(path)
+    os.rename(tmp, path)
+end
+
+local function load_session(path)
+    local text = read_file(path)
+    if not text then
+        msg.error("No pude leer la sesión " .. tostring(path))
+        return {}
+    end
+    local data = utils.parse_json(text)
+    return data or {}
+end
+
+local function note(key, text)
+    status.notes[key] = text
+end
+
+-- Códigos de idioma de 2 y 3 letras que usan los archivos ("spa", "eng", "es"…).
+local LANG = {
+    es = { es = true, spa = true, esp = true, ["es-la"] = true, ["es-es"] = true, ["es-419"] = true },
+    en = { en = true, eng = true },
+    pt = { pt = true, por = true, pob = true, ["pt-br"] = true },
+    fr = { fr = true, fre = true, fra = true },
+    it = { it = true, ita = true },
+    de = { de = true, ger = true, deu = true },
+    ja = { ja = true, jpn = true },
+    ko = { ko = true, kor = true },
+}
+
+local function same_lang(code, wanted)
+    if not code or not wanted then return false end
+    code = string.lower(code)
+    wanted = string.lower(wanted)
+    if code == wanted then return true end
+    local family = LANG[wanted]
+    return family ~= nil and family[code] == true
+end
+
+-- --- Subtítulos -----------------------------------------------------------------------
+
+local function add_subtitles()
+    local path = mp.get_property("path")
+    if subs_added_for == path then return end
+    subs_added_for = path
+    local subs = session.subs or {}
+    local selected = false
+    for _, s in ipairs(subs) do
+        local flag = "auto"
+        if s.select and not selected then
+            flag = "select"
+            selected = true
+        end
+        mp.commandv("sub-add", s.file, flag, s.title or "", s.lang or "")
+    end
+    -- Uno del archivo elegido antes (por idioma).
+    if not selected and session.embeddedSubLang then
+        for _, t in ipairs(mp.get_property_native("track-list") or {}) do
+            if t.type == "sub" and not t.external and same_lang(t.lang, session.embeddedSubLang) then
+                mp.set_property_number("sid", t.id)
+                selected = true
+                break
+            end
+        end
+    end
+    if session.subsOff then
+        mp.set_property("sid", "no")
+    end
+end
+
+-- Como Stremio: si el audio ya está en tu idioma, los subtítulos sobran (salvo que los hayas elegido).
+local function maybe_hide_subs_for_audio()
+    local wanted = session.autoSubsUnlessAudio
+    if not wanted then return end
+    local audio = mp.get_property_native("current-tracks/audio")
+    if audio and same_lang(audio.lang, wanted) then
+        local sub = mp.get_property_native("current-tracks/sub")
+        -- Se dejan los "forzados" (partes habladas en otro idioma).
+        if sub and not sub.forced then
+            mp.set_property("sid", "no")
+            note("subs", "Audio en tu idioma: subtítulos apagados (puedes activarlos en el menú).")
+        end
+    end
+end
+
+-- --- NVIDIA: Super Resolution y Video HDR -----------------------------------------------
+
+local function is_hdr_source(vp)
+    return vp and (vp.gamma == "pq" or vp.gamma == "hlg")
+end
+
+local function apply_nvidia()
+    mp.command("no-osd vf remove @rtx")
+    local vp = mp.get_property_native("video-params")
+    if not vp or not vp.w or vp.w == 0 then return end
+
+    if session.smooth == "AI" then
+        note("vsr", "Con la fluidez IA no se usa Super Resolution (los cuadros pasan por el procesador).")
+        return
+    end
+
+    local hdr_source = is_hdr_source(vp)
+    local want_hdr = session.hdrDisplay and session.rtxHdr and not hdr_source
+
+    local scale = 1
+    if session.vsr and not hdr_source then
+        local dw = mp.get_property_number("display-width") or mp.get_property_number("osd-width") or 0
+        local dh = mp.get_property_number("display-height") or mp.get_property_number("osd-height") or 0
+        if dw > 0 and dh > 0 then
+            local s = math.min(dw / vp.w, dh / vp.h)
+            if s >= 1.1 then scale = math.floor(s * 10 + 0.5) / 10 end
+        end
+    end
+
+    if scale <= 1 and not want_hdr then
+        if hdr_source then
+            note("vsr", "Vídeo HDR: se muestra tal cual (Super Resolution es para vídeos SDR).")
+        else
+            note("vsr", "El vídeo ya tiene la resolución de tu pantalla: no hace falta escalar.")
+        end
+        return
+    end
+
+    local spec = "@rtx:d3d11vpp="
+    local parts = {}
+    if scale > 1 then
+        table.insert(parts, "scale=" .. string.format("%.1f", scale))
+        table.insert(parts, "scaling-mode=nvidia")
+    end
+    -- RTX Video no acepta 10 bits en SDR: se pasa a 8 bits (no se pierde nada visible en SDR).
+    if vp.pixelformat and vp.pixelformat ~= "nv12" and not hdr_source then
+        table.insert(parts, "format=nv12")
+    end
+    if want_hdr then
+        table.insert(parts, "nvidia-true-hdr")
+    end
+    spec = spec .. table.concat(parts, ":")
+
+    local ok, err = mp.command_native({ "vf", "append", spec })
+    if ok == nil and err then
+        note("vsr", "mpv no aceptó el filtro de NVIDIA (" .. tostring(err) .. "). Revisa que el driver esté al día.")
+    else
+        local what = {}
+        if scale > 1 then table.insert(what, string.format("Super Resolution x%.1f", scale)) end
+        if want_hdr then table.insert(what, "Video HDR") end
+        note("vsr", "RTX activo: " .. table.concat(what, " + "))
+    end
+end
+
+-- --- Estado para la app -----------------------------------------------------------------
+
+local function write_status()
+    if not session.statusFile then return end
+    status.pos = mp.get_property_number("time-pos") or status.pos
+    status.duration = mp.get_property_number("duration") or status.duration
+    status.paused = mp.get_property_bool("pause") or false
+    status.path = mp.get_property("path")
+
+    local sub = mp.get_property_native("current-tracks/sub")
+    if sub then
+        status.sub = { lang = sub.lang, title = sub.title, external = sub.external, file = sub["external-filename"] }
+    else
+        status.sub = { off = true }
+    end
+    local audio = mp.get_property_native("current-tracks/audio")
+    status.audio_lang = audio and audio.lang or nil
+    status.cache_sec = mp.get_property_number("demuxer-cache-duration") or 0
+    write_atomic(session.statusFile, utils.format_json(status))
+end
+
+-- --- Órdenes de la app -------------------------------------------------------------------
+
+local function check_commands()
+    if not session.commandFile then return end
+    local text = read_file(session.commandFile)
+    if not text then return end
+    local cmd = utils.parse_json(text)
+    if not cmd or not cmd.seq or cmd.seq <= last_command then return end
+    last_command = cmd.seq
+
+    if cmd.action == "osd" then
+        mp.osd_message(cmd.text or "", cmd.seconds or 4)
+    elseif cmd.action == "load" then
+        -- Siguiente episodio: nueva sesión (sus subtítulos) y nuevo vídeo en la misma ventana.
+        if cmd.session then
+            session = load_session(cmd.session)
+            session_path = cmd.session
+        end
+        status.ended = false
+        status.want_next = false
+        status.notes = {}
+        subs_added_for = nil
+        mp.set_property("force-media-title", session.title or "")
+        -- Inicio solo para este archivo (el --start con el que se abrió mpv era del primero).
+        local start = "0"
+        if cmd.start and cmd.start > 0 then start = string.format("%.1f", cmd.start) end
+        mp.commandv("loadfile", cmd.url, "replace", "-1", "start=" .. start)
+    elseif cmd.action == "quit" then
+        mp.command("quit")
+    end
+end
+
+-- --- Eventos ----------------------------------------------------------------------------
+
+session = load_session(session_path)
+
+mp.register_event("file-loaded", function()
+    add_subtitles()
+    -- Las pistas elegidas por mpv ya están: se decide si sobran los subtítulos.
+    mp.add_timeout(0.3, maybe_hide_subs_for_audio)
+    write_status()
+end)
+
+mp.observe_property("video-params", "native", function()
+    apply_nvidia()
+end)
+
+mp.observe_property("fullscreen", "bool", function()
+    -- Al pasar a pantalla completa cambia cuánto hay que escalar.
+    mp.add_timeout(0.5, apply_nvidia)
+end)
+
+mp.observe_property("eof-reached", "bool", function(_, eof)
+    if eof then
+        status.ended = true
+        write_status()
+    end
+end)
+
+mp.add_key_binding("n", "streamio-next", function()
+    status.want_next = true
+    mp.osd_message("Siguiente episodio…", 2)
+    write_status()
+end)
+
+mp.register_event("shutdown", function()
+    status.quit = true
+    write_status()
+end)
+
+mp.add_periodic_timer(1, write_status)
+mp.add_periodic_timer(0.5, check_commands)
+
+if session.title then
+    mp.set_property("force-media-title", session.title)
+end

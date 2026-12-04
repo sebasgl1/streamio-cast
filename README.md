@@ -38,3 +38,19 @@ Para compilar en local: JDK 17, Android SDK 35 y `gradle :app:assembleDebug` (Gr
 - **Ajustes → Añadir addon**: pega la URL del `manifest.json` (o un enlace `stremio://`).
   Para Torrentio, configúralo en torrentio.strem.fun y copia la URL final.
 - Sin cuenta ni addons, la app instala Cinemeta para tener catálogos desde el primer arranque.
+
+## Versión para Windows (`desktop/`)
+
+App de escritorio para ver en el PC, con el mismo catálogo, cuenta de Stremio, "Continuar viendo"
+y filtros de streams que la de Android (la lógica común vive en `core/`).
+
+- **Reproductor:** mpv (compilación de shinchiro) con decodificación por hardware D3D11, salida
+  `gpu-next` (HDR real cuando Windows está en HDR) y controles uosc.
+- **NVIDIA:** RTX Video Super Resolution y RTX Video HDR con el filtro `d3d11vpp` de mpv, que la app
+  activa sola según el vídeo y la pantalla (script `desktop/resources/windows/mpv/portable_config/scripts/streamio.lua`).
+- **Fluidez:** suave (interpolación de mpv) o IA con RIFE gratis (VapourSynth portátil + filtro RIFE
+  ncnn/Vulkan), que la app baja aparte la primera vez.
+- **Subtítulos de internet:** se buscan y se bajan mientras carga el torrent; al abrir mpv ya están en su menú.
+
+El workflow `windows.yml` publica cada versión como `windows-v1.0.N` (instalador `.msi` y `.zip`
+portátil). Esos releases nunca quedan como "latest", que es del APK de Android.

@@ -1,10 +1,9 @@
 package com.sebasgl1.streamiocast.data
 
-import android.content.Context
+import com.sebasgl1.streamiocast.platform.KeyValueStore
 
 /** Preferencias de reproducción: idiomas, tamaño de letra, arranque con buffer y filtro de streams. */
-class PlaybackPrefs(context: Context) {
-    private val prefs = context.getSharedPreferences("playback", Context.MODE_PRIVATE)
+class PlaybackPrefs(private val prefs: KeyValueStore) {
 
     /** Código de 2 letras, o [ORIGINAL] para no forzar ninguno. */
     var audioLang: String
