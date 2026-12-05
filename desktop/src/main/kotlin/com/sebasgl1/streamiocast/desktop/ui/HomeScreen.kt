@@ -176,7 +176,9 @@ private suspend fun openStreams(nav: Navigator, entry: WatchEntry) {
         return
     }
     val video = meta.videos.firstOrNull { it.id == t.videoId }
-    if (t.season != null && video == null) nav.go(Screen.Detail(t.type, t.metaId, meta)) else nav.go(Screen.Streams(meta, video))
+    // La ficha queda detrás: "atrás" lleva a ella (temporadas y episodios).
+    nav.go(Screen.Detail(t.type, t.metaId, meta))
+    if (t.season == null || video != null) nav.go(Screen.Streams(meta, video))
 }
 
 /** Tocar retoma directo con el mismo stream; clic derecho: abrir la ficha o quitar de la fila. */

@@ -27,6 +27,11 @@ class Navigator {
         if (stack.size > 1) stack.removeAt(stack.lastIndex)
     }
 
+    /** Cambia la pantalla actual por otra (sin sumar un paso al "atrás"). */
+    fun replace(screen: Screen) {
+        if (stack.isEmpty()) stack.add(screen) else stack[stack.lastIndex] = screen
+    }
+
     /** Las secciones del menú lateral empiezan su propio historial. */
     fun root(screen: Screen) {
         stack.clear()

@@ -8,6 +8,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.collectAsState
+import com.sebasgl1.streamiocast.data.MetaItem
+import com.sebasgl1.streamiocast.data.Video
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -115,8 +121,18 @@ fun StreamsScreen(nav: Navigator, screen: Screen.Streams) {
         }
     }
 
+    val isSeries = remember(meta) { meta.videos.any { it.season != null } }
+    Row(Modifier.fillMaxSize()) {
+    // Series: a la izquierda los episodios (como en Stremio), para cambiar de episodio sin salir.
+    if (isSeries) {
+        EpisodePicker(
+            meta = meta,
+            current = screen.video,
+            onPick = { video -> if (video.id != screen.video?.id) nav.replace(Screen.Streams(meta, video)) },
+        )
+    }
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.weight(1f).fillMaxHeight(),
         contentPadding = PaddingValues(24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -201,6 +217,58 @@ fun StreamsScreen(nav: Navigator, screen: Screen.Streams) {
         items(shown, key = { (it.stream.infoHash ?: "") + ":" + it.stream.fileIdx + ":" + (it.stream.url ?: "") }) { result ->
             StreamRow(result) {
                 DesktopApp.player.play(result.toPlayback(target), meta)
+            }
+        }
+    }
+    }
+}
+
+/** Lista de episodios de la temporada elegida, con el actual marcado. */
+@Composable
+private fun EpisodePicker(meta: MetaItem, current: Video?, onPick: (Video) -> Unit) {
+    val history by DesktopApp.history.entries.collectAsState()
+    val seasons = remember(meta) { meta.videos.mapNotNull { it.season }.distinct().sorted() }
+    var season by remember(meta.id, current?.id) { mutableStateOf(current?.season ?: seasons.firstOrNull { it > 0 } ?: seasons.firstOrNull() ?: 0) }
+    val episodes = remember(meta, season) { meta.videos.filter { it.season == season }.sortedBy { it.episode ?: 0 } }
+    val listState = rememberLazyListState()
+    LaunchedEffect(season, current?.id) {
+        val index = episodes.indexOfFirst { it.id == current?.id }
+        if (index > 2) listState.scrollToItem(index - 2)
+    }
+    Column(
+        modifier = Modifier.width(330.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surface).padding(vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(meta.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 16.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
+            items(seasons) { s ->
+                FilterChip(selected = s == season, onClick = { season = s }, label = { Text(if (s == 0) "Especiales" else "T$s") })
+            }
+        }
+        LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            items(episodes, key = { it.id }) { video ->
+                val selected = video.id == current?.id
+                val entry = history[video.id]
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                        .clickable { onPick(video) }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("${video.episode ?: "?"}", fontWeight = FontWeight.Bold, modifier = Modifier.width(28.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(video.label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                        val progress = entry?.progress ?: 0f
+                        if (entry?.watched == true) {
+                            Text("Visto", style = MaterialTheme.typography.labelSmall, color = Good)
+                        } else if (progress > 0f) {
+                            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                        }
+                    }
+                }
             }
         }
     }
