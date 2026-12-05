@@ -112,7 +112,8 @@ private fun PlayerSettings() {
     ) { prefs.hdrDisplay = it }
     SwitchRow(
         "RTX Video HDR",
-        "Convierte en HDR los vídeos que no lo son. Solo con monitor HDR; actívalo también en la app de NVIDIA.",
+        "Convierte en HDR los vídeos que no lo son. Da colores más intensos que el original (piel más naranja): " +
+            "apagado, mpv muestra los vídeos SDR con su color real aunque Windows esté en HDR.",
         prefs.rtxHdr && prefs.hdrDisplay,
         enabled = prefs.hdrDisplay,
     ) { prefs.rtxHdr = it }

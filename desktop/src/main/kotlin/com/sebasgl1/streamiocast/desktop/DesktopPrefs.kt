@@ -34,8 +34,8 @@ class DesktopPrefs(private val store: KeyValueStore) {
 
     /** RTX Video HDR: convierte en HDR los vídeos que no lo son (solo con monitor HDR). */
     var rtxHdr: Boolean
-        get() = store.getBoolean("rtxHdr", true)
-        set(v) = store.edit().putBoolean("rtxHdr", v).apply().also { changed() }
+        get() = store.getBoolean("rtxHdr2", false)
+        set(v) = store.edit().putBoolean("rtxHdr2", v).apply().also { changed() }
 
     var smoothness: Smoothness
         get() = runCatching { Smoothness.valueOf(store.getString("smoothness", null) ?: "OFF") }.getOrDefault(Smoothness.OFF)

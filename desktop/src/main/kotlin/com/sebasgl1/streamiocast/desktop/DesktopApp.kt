@@ -29,7 +29,7 @@ object DesktopApp {
     val server: LocalStreamServer by lazy { LocalStreamServer().apply { start() } }
     val torrents: TorrentEngine by lazy {
         NativeLibs.prepareLibtorrent()
-        TorrentEngine(AppDirs.cache)
+        TorrentEngine(AppDirs.cache, posixDiskIo = false)
     }
     val rife: RifePack by lazy { RifePack(AppDirs.data) }
     val player: PlayerController by lazy { PlayerController(this) }

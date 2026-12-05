@@ -317,6 +317,15 @@ mp.register_event("file-loaded", function()
     write_status()
 end)
 
+-- El búfer largo es solo para arrancar: si luego se queda sin datos, se reanuda con 5 s.
+local restarted_for = nil
+mp.register_event("playback-restart", function()
+    local path = mp.get_property("path")
+    if restarted_for == path then return end
+    restarted_for = path
+    mp.add_timeout(2, function() mp.set_property_number("cache-pause-wait", 5) end)
+end)
+
 mp.observe_property("video-params", "native", function()
     apply_nvidia()
 end)

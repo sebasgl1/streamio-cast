@@ -47,7 +47,7 @@ data class TorrentStats(
  * Motor de torrents (libtorrent vía libtorrent4j). Descarga solo el archivo elegido, en orden,
  * y prioriza con "deadlines" las piezas que el reproductor está pidiendo, así adelantar funciona.
  */
-class TorrentEngine(workDir: File) {
+class TorrentEngine(workDir: File, private val posixDiskIo: Boolean = true) {
 
     // Almacenamiento interno: el "externo" (Android/data) pasa por FUSE en muchos equipos
     // y ahí libtorrent puede fallar al escribir.
@@ -70,7 +70,7 @@ class TorrentEngine(workDir: File) {
             saveDir.mkdirs()
             // Disco "posix" en vez de archivos mapeados en memoria (mmap): la propia libtorrent4j
             // lo recomienda en Android, donde el mmap provoca cierres nativos en algunos equipos.
-            session.start(SessionParams().apply { setPosixDiskIO() })
+            session.start(SessionParams().apply { if (posixDiskIo) setPosixDiskIO() })
         }
     }
 

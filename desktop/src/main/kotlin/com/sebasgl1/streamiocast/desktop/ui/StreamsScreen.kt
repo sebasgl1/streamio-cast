@@ -55,10 +55,24 @@ import kotlin.math.min
  * Orden "Recomendado" para el PC: mpv reproduce cualquier formato, así que solo cuentan las
  * fuentes, la calidad (hasta 4K) y los seeds. Los torrents con menos de 5 seeds van al final.
  */
-fun pcStreamComparator(): Comparator<StreamResult> = compareBy<StreamResult> { it.stream.url == null && (it.info.seeders ?: 0) < 5 }
+fun pcStreamComparator(): Comparator<StreamResult> = compareBy<StreamResult> { health(it) }
     .thenByDescending { min(it.info.resolution ?: 0, 2160) }
     .thenByDescending { it.info.dolbyVision || it.info.hdr10 || it.info.hdr }
     .thenByDescending { it.info.seeders ?: 0 }
+
+/**
+ * 0 = enlace directo o torrent con muchos seeds, 1 = aceptable, 2 = pocos seeds (se traba).
+ * Un 1080p con 200 seeds arranca y fluye mejor que un 4K con 8.
+ */
+private fun health(r: StreamResult): Int {
+    if (r.stream.url != null) return 0
+    val seeds = r.info.seeders ?: 0
+    return when {
+        seeds >= 25 -> 0
+        seeds >= 8 -> 1
+        else -> 2
+    }
+}
 
 /** Lo último que se pidió (al volver del reproductor no se pide de nuevo). */
 private object StreamsCache {
