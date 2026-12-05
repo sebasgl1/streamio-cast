@@ -34,6 +34,8 @@ data class MpvSession(
     val smooth: String,
     /** Fluidez IA + Super Resolution (experimental). */
     val aiVsr: Boolean = false,
+    /** El nombre del stream dice HDR / Dolby Vision (RTX no debe tocarlo). */
+    val sourceHdr: Boolean = false,
 ) {
     fun toJson(statusFile: File, commandFile: File): String = buildJsonObject {
         put("title", title)
@@ -53,6 +55,7 @@ data class MpvSession(
         put("rtxHdr", rtxHdr)
         put("smooth", smooth)
         put("aiVsr", aiVsr)
+        put("sourceHdr", sourceHdr)
         put("statusFile", statusFile.absolutePath)
         put("commandFile", commandFile.absolutePath)
     }.toString()

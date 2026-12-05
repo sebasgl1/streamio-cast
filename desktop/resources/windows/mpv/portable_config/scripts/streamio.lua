@@ -126,8 +126,31 @@ end
 
 -- --- NVIDIA: Super Resolution y Video HDR -----------------------------------------------
 
+-- ¿El vídeo ya es HDR o Dolby Vision? Dolby Vision perfil 5 llega marcado como "bt.709" (los colores
+-- los reconstruye mpv con sus metadatos), así que se mira también la pista y el nombre del archivo.
 local function is_hdr_source(vp)
-    return vp and (vp.gamma == "pq" or vp.gamma == "hlg")
+    if session.sourceHdr then return true end
+    if not vp then return false end
+    if vp.gamma == "pq" or vp.gamma == "hlg" or vp.primaries == "bt.2020" then return true end
+    local v = mp.get_property_native("current-tracks/video")
+    if v and (v["dolby-vision-profile"] or v["dolby-vision-level"]) then return true end
+    return false
+end
+
+-- 10 bits sin marcas de HDR en 4K casi siempre es HDR mal etiquetado: mejor no tocarlo.
+local function is_ten_bit(vp)
+    local fmt = vp["hw-pixelformat"] or vp.pixelformat or ""
+    return fmt:find("p010") ~= nil or fmt:find("10") ~= nil
+end
+
+local announced_for = nil
+
+-- Aviso en la pantalla del reproductor: qué está haciendo la tarjeta con este vídeo.
+local function announce(text)
+    local path = mp.get_property("path")
+    if announced_for == path then return end
+    announced_for = path
+    mp.add_timeout(1.5, function() mp.osd_message(text, 5) end)
 end
 
 local function apply_nvidia()
@@ -145,10 +168,11 @@ local function apply_nvidia()
     end
 
     local hdr_source = is_hdr_source(vp)
-    local want_hdr = session.hdrDisplay and session.rtxHdr and not hdr_source
+    local suspicious = is_ten_bit(vp) and vp.w > 2600
+    local want_hdr = session.hdrDisplay and session.rtxHdr and not hdr_source and not suspicious
 
     local scale = 1
-    if session.vsr and not hdr_source then
+    if session.vsr and not hdr_source and not suspicious then
         local dw = mp.get_property_number("display-width") or mp.get_property_number("osd-width") or 0
         local dh = mp.get_property_number("display-height") or mp.get_property_number("osd-height") or 0
         if dw > 0 and dh > 0 then
@@ -158,8 +182,11 @@ local function apply_nvidia()
     end
 
     if scale <= 1 and not want_hdr then
-        if hdr_source then
-            note("vsr", "Vídeo HDR: se muestra tal cual (Super Resolution es para vídeos SDR).")
+        if hdr_source or suspicious then
+            note("vsr", "Vídeo HDR / Dolby Vision: se muestra con su HDR propio (RTX no hace falta).")
+            announce("HDR / Dolby Vision del vídeo")
+        elseif session.vsr and vp.h >= (mp.get_property_number("display-height") or 1440) then
+            note("vsr", "El vídeo ya tiene la resolución de tu pantalla o más: Super Resolution no hace falta.")
         else
             note("vsr", "El vídeo ya tiene la resolución de tu pantalla: no hace falta escalar.")
         end
@@ -202,6 +229,7 @@ local function apply_nvidia()
         if want_hdr then table.insert(what, "Video HDR") end
         if ai then table.insert(what, "fluidez IA") end
         note("vsr", "RTX activo: " .. table.concat(what, " + "))
+        announce("RTX: " .. table.concat(what, " + "))
     end
 end
 

@@ -12,7 +12,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +59,8 @@ fun PosterCard(
     width: Dp = 150.dp,
     subtitle: String? = null,
     progress: Float? = null,
+    /** Botón de play en el centro (continuar directo); el resto de la carátula hace [onClick]. */
+    onPlay: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -86,6 +93,7 @@ fun PosterCard(
                     modifier = Modifier.align(Alignment.Center).padding(8.dp),
                 )
             }
+            if (onPlay != null) PlayOverlay(hovered, onPlay, Modifier.align(Alignment.Center))
             if (progress != null && progress > 0f) {
                 LinearProgressIndicator(
                     progress = { progress },
@@ -110,6 +118,25 @@ fun PosterCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+/** Círculo con ▶ en el centro de una carátula o miniatura. */
+@Composable
+fun PlayOverlay(highlighted: Boolean, onPlay: () -> Unit, modifier: Modifier = Modifier, size: Dp = 56.dp) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    Box(
+        modifier = modifier
+            .size(size)
+            .scale(if (hovered) 1.12f else 1f)
+            .clip(CircleShape)
+            .background(if (hovered) Accent else Color.Black.copy(alpha = if (highlighted) 0.65f else 0.45f))
+            .hoverable(interaction)
+            .clickable(onClick = onPlay),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Filled.PlayArrow, contentDescription = "Continuar", tint = Color.White, modifier = Modifier.size(size * 0.6f))
     }
 }
 

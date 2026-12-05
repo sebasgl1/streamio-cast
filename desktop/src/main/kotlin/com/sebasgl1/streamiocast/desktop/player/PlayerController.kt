@@ -61,6 +61,9 @@ sealed interface PlayerState {
     data class Failed(val title: String, val message: String, val logFile: File? = null) : PlayerState
 }
 
+/** Nombres de archivo con HDR o Dolby Vision ("DV", "DoVi", "HDR10+", "HLG"…). */
+private val HDR_NAME = Regex("""(?i)(?<![a-z0-9])(hdr(10)?\+?|dv|dovi|dolby[ ._-]?vision|hlg)(?![a-z0-9])""")
+
 /** El vídeo abierto: de dónde sale (torrent o enlace) y cómo limpiarlo al terminar. */
 private class OpenMedia(val url: String, val torrent: TorrentStream?, val serverPath: String?)
 
@@ -307,6 +310,7 @@ class PlayerController(private val app: DesktopApp) {
             rtxHdr = app.prefs.rtxHdr,
             smooth = app.prefs.smoothness.name,
             aiVsr = app.prefs.vsr && app.prefs.aiWithVsr,
+            sourceHdr = HDR_NAME.containsMatchIn(listOfNotNull(req.filename, req.title).joinToString(" ")),
         )
     }
 

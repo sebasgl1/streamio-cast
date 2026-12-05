@@ -210,10 +210,12 @@ private fun DetailContent(nav: Navigator, meta: MetaItem, history: Map<String, W
                 }
             }
             items(episodes, key = { it.id }) { video ->
+                val entry = history[video.id]
                 EpisodeRow(
                     video = video,
-                    entry = history[video.id],
-                    onPlay = { open(video) },
+                    entry = entry,
+                    // ▶ sobre la miniatura: continuar directo (solo si va empezado).
+                    onResume = entry?.takeIf { resumePosition(it) != null && it.lastStream != null }?.let { { open(video) } },
                     onStreams = { nav.go(Screen.Streams(meta, video)) },
                     onToggleWatched = { watched -> markWatched(DesktopApp.history, DesktopApp.sync, meta, listOf(video), watched) },
                 )
@@ -226,7 +228,7 @@ private fun DetailContent(nav: Navigator, meta: MetaItem, history: Map<String, W
 private fun EpisodeRow(
     video: Video,
     entry: WatchEntry?,
-    onPlay: () -> Unit,
+    onResume: (() -> Unit)?,
     onStreams: () -> Unit,
     onToggleWatched: (Boolean) -> Unit,
 ) {
@@ -236,7 +238,7 @@ private fun EpisodeRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surface)
-            .clickable(onClick = onPlay)
+            .clickable(onClick = onStreams)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -255,6 +257,7 @@ private fun EpisodeRow(
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp),
                 )
             }
+            onResume?.let { PlayOverlay(highlighted = true, onPlay = it, modifier = Modifier.align(Alignment.Center), size = 44.dp) }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("${video.episode ?: "?"}. ${video.label}", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -264,7 +267,6 @@ private fun EpisodeRow(
             ).joinToString("  ·  ")
             if (info.isNotEmpty()) Text(info, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        TextButton(onClick = onStreams) { Text("Streams") }
         IconButton(onClick = { onToggleWatched(!watched) }) {
             Icon(
                 Icons.Filled.CheckCircle,

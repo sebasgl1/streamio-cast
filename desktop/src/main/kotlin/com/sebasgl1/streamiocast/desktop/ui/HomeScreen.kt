@@ -27,6 +27,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -165,11 +166,25 @@ fun HomeScreen(nav: Navigator) {
     }
 }
 
+/** Lista de streams del episodio (o la película) de [entry]; si no se puede, la ficha. */
+private suspend fun openStreams(nav: Navigator, entry: WatchEntry) {
+    val t = entry.target
+    val meta = MetaCache.get(t.type, t.metaId)
+        ?: runCatching { DesktopApp.repo.fetchMeta(t.type, t.metaId) }.getOrNull()?.also { MetaCache.put(it) }
+    if (meta == null) {
+        nav.go(Screen.Detail(t.type, t.metaId))
+        return
+    }
+    val video = meta.videos.firstOrNull { it.id == t.videoId }
+    if (t.season != null && video == null) nav.go(Screen.Detail(t.type, t.metaId, meta)) else nav.go(Screen.Streams(meta, video))
+}
+
 /** Tocar retoma directo con el mismo stream; clic derecho: abrir la ficha o quitar de la fila. */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun ContinueCard(entry: WatchEntry, nav: Navigator) {
     var menu by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val t = entry.target
     val subtitle = listOfNotNull(
         if (t.season != null && t.episode != null) "T${t.season} E${t.episode}" else null,
@@ -180,19 +195,17 @@ private fun ContinueCard(entry: WatchEntry, nav: Navigator) {
             if (event.button == PointerButton.Secondary) menu = true
         },
     ) {
+        // ▶ del centro: continuar directo con el mismo stream. El resto: elegir otro stream.
         PosterCard(
             title = t.name,
             poster = t.poster,
             subtitle = subtitle,
             progress = entry.progress,
-        ) {
-            val request = entry.resumeRequest()
-            if (request != null) {
-                DesktopApp.player.play(request)
-            } else {
-                nav.go(Screen.Detail(t.type, t.metaId))
-            }
-        }
+            onPlay = {
+                val request = entry.resumeRequest()
+                if (request != null) DesktopApp.player.play(request) else scope.launch { openStreams(nav, entry) }
+            },
+        ) { scope.launch { openStreams(nav, entry) } }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("Ver la ficha") }, onClick = {
                 menu = false
