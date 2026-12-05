@@ -95,7 +95,7 @@ jobs:
         # Si falla, la app igual queda publicada (la fluidez IA es opcional).
         continue-on-error: true
         env:
-          RIFE_PACK: "1"
+          RIFE_PACK: "2"
         run: |
           $tag = "rife-pack-$env:RIFE_PACK"
           gh release view $tag 2>$null
@@ -112,6 +112,20 @@ jobs:
           Expand-Archive dl/VapourSynth64-Portable-R72.zip -DestinationPath "$pack/vs" -Force
           Set-Content -Path "$pack/vs/python312._pth" -Value "Scripts`r`nLib\site-packages`r`npython312.zip`r`n.`r`n" -NoNewline
           if (-not (Test-Path "$pack/vs/VSScript.dll")) { Get-ChildItem "$pack/vs" | Select-Object -First 50; throw "Falta VSScript.dll" }
+          # El núcleo de VapourSynth (vapoursynth.pyd + vapoursynth.dll) viene dentro de la "rueda" de
+          # Python: hay que instalarlo a mano en Lib\site-packages (como haría pip).
+          $site = "$pack/vs/Lib/site-packages"
+          New-Item -ItemType Directory -Force -Path $site | Out-Null
+          Copy-Item "$pack/vs/wheel/vapoursynth-72-cp312-abi3-win_amd64.whl" dl/vs-wheel.zip
+          Expand-Archive dl/vs-wheel.zip -DestinationPath dl/vs-wheel -Force
+          Copy-Item dl/vs-wheel/vapoursynth.pyd $site
+          Copy-Item dl/vs-wheel/vapoursynth-72.data/data/Lib/site-packages/vapoursynth.dll $site
+          # Lo que no hace falta para reproducir.
+          Remove-Item -Recurse -Force "$pack/vs/doc", "$pack/vs/sdk", "$pack/vs/wheel", "$pack/vs/vsgenstubs4" -ErrorAction SilentlyContinue
+          Remove-Item -Force "$pack/vs/7z.exe", "$pack/vs/7z.dll", "$pack/vs/AVFS.exe", "$pack/vs/pfm-192-vapoursynth-win.exe", "$pack/vs/VSScriptPython38.dll" -ErrorAction SilentlyContinue
+          # Prueba: Python debe poder abrir VapourSynth.
+          & "$pack/vs/python.exe" -c "import vapoursynth as vs; print('VapourSynth', vs.core.version_number())"
+          if ($LASTEXITCODE -ne 0) { throw "VapourSynth no arranca en el paquete" }
 
           # Filtro RIFE (ncnn/Vulkan) para VapourSynth: la DLL sale del release y los modelos del repo.
           $repo = "styler00dollar/VapourSynth-RIFE-ncnn-Vulkan"

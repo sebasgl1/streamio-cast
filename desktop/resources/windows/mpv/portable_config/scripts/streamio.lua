@@ -262,7 +262,27 @@ end
 
 session = load_session(session_path)
 
+-- Si la fluidez IA no arranca (VapourSynth o RIFE fallan), mpv se queda sin imagen y solo suena.
+-- En ese caso se quita el filtro, se vuelve a la decodificación normal y se recupera el vídeo.
+local function rescue_video_if_ai_failed()
+    if session.smooth ~= "AI" then return end
+    if mp.get_property_native("current-tracks/video") then return end
+    local has_video = false
+    for _, t in ipairs(mp.get_property_native("track-list") or {}) do
+        if t.type == "video" and not t.albumart then has_video = true break end
+    end
+    if not has_video then return end
+    msg.warn("La fluidez IA falló: se reproduce sin ella")
+    mp.command("no-osd vf remove @rife")
+    session.smooth = "OFF"
+    mp.set_property("hwdec", "d3d11va")
+    mp.set_property("vid", "auto")
+    note("ai", "La fluidez IA no arrancó (revisa el registro): se reproduce sin ella.")
+    mp.osd_message("La fluidez IA no arrancó: se reproduce sin ella", 5)
+end
+
 mp.register_event("file-loaded", function()
+    rescue_video_if_ai_failed()
     add_subtitles()
     -- Las pistas elegidas por mpv ya están: se decide si sobran los subtítulos.
     mp.add_timeout(0.3, maybe_hide_subs_for_audio)

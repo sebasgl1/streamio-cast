@@ -181,7 +181,7 @@ class PlayerController(private val app: DesktopApp) {
                     val script = rife.writeScript(dir, lite = app.prefs.rifeLite)
                     // VapourSynth necesita los cuadros en la memoria del PC (decodificación con copia).
                     args += "--hwdec=d3d11va-copy"
-                    args += "--vf-append=vapoursynth=file=[${script.absolutePath}]:buffered-frames=6:concurrent-frames=2"
+                    args += "--vf-append=@rife:vapoursynth=file=[${script.absolutePath}]:buffered-frames=6:concurrent-frames=2"
                     extraPath += rife.vapourSynthDir
                 } else {
                     // Sin el paquete: al menos el modo suave.

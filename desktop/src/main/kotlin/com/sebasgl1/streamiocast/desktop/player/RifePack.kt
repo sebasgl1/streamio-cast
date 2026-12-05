@@ -34,6 +34,11 @@ class RifePack(dataDir: File) {
         data class Failed(val message: String) : State
     }
 
+    init {
+        // Paquetes de versiones anteriores (el 1 venía sin el núcleo de VapourSynth).
+        dataDir.listFiles()?.filter { it.isDirectory && it.name.startsWith("rife-") && it != dir }?.forEach { it.deleteRecursively() }
+    }
+
     private val _state = MutableStateFlow(if (manifest.isFile) State.Ready else State.Missing)
     val state: StateFlow<State> = _state
 
@@ -173,7 +178,7 @@ class RifePack(dataDir: File) {
 
     companion object {
         /** Sube este número (y el del workflow) si cambia el contenido del paquete. */
-        const val VERSION = 1
+        const val VERSION = 2
         const val URL = "https://github.com/sebasgl1/streamio-cast/releases/download/rife-pack-$VERSION/rife-pack-win64.zip"
 
         /** Del más nuevo al más viejo (los nombres de carpeta del filtro RIFE ncnn). */
