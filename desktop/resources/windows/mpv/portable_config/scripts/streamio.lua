@@ -309,7 +309,18 @@ local function rescue_video_if_ai_failed()
     mp.osd_message("La fluidez IA no arrancó: se reproduce sin ella", 5)
 end
 
+-- Botón "Siguiente episodio" en la barra de uosc (button:streamio-next en uosc.conf).
+local function update_next_button()
+    mp.commandv("script-message-to", "uosc", "set-button", "streamio-next", utils.format_json({
+        icon = "skip_next",
+        tooltip = "Siguiente episodio (N)",
+        command = "script-binding streamio/streamio-next",
+        hide = not session.series,
+    }))
+end
+
 mp.register_event("file-loaded", function()
+    update_next_button()
     rescue_video_if_ai_failed()
     add_subtitles()
     -- Las pistas elegidas por mpv ya están: se decide si sobran los subtítulos.
@@ -342,10 +353,19 @@ mp.observe_property("eof-reached", "bool", function(_, eof)
     end
 end)
 
+-- Siguiente episodio: tecla N, menú del clic derecho y botón de la barra (solo en series).
+local want_next_timer = nil
 mp.add_key_binding("n", "streamio-next", function()
+    if not session.series then
+        mp.osd_message("Esto no es una serie: no hay siguiente episodio", 3)
+        return
+    end
     status.want_next = true
     mp.osd_message("Siguiente episodio…", 2)
     write_status()
+    -- Si la app no lo carga (por ejemplo, era el último), el pedido se olvida para no repetirse solo.
+    if want_next_timer then want_next_timer:kill() end
+    want_next_timer = mp.add_timeout(6, function() status.want_next = false end)
 end)
 
 mp.register_event("shutdown", function()
@@ -359,3 +379,6 @@ mp.add_periodic_timer(0.5, check_commands)
 if session.title then
     mp.set_property("force-media-title", session.title)
 end
+
+-- uosc puede cargar después de este script: el botón se manda también al poco de abrir.
+mp.add_timeout(0.5, update_next_button)

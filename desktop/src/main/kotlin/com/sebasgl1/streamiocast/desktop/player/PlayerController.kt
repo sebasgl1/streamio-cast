@@ -311,6 +311,7 @@ class PlayerController(private val app: DesktopApp) {
             smooth = app.prefs.smoothness.name,
             aiVsr = app.prefs.vsr && app.prefs.aiWithVsr,
             sourceHdr = HDR_NAME.containsMatchIn(listOfNotNull(req.filename, req.title).joinToString(" ")),
+            series = req.target.season != null,
         )
     }
 
@@ -342,6 +343,7 @@ class PlayerController(private val app: DesktopApp) {
         var ticks = 0
         var lastSaved: MpvStatus? = null
         var nextRequested = false
+        var toldNoNext = false
         while (coroutineContext.isActive) {
             delay(1_000)
             val req = request ?: break
@@ -361,6 +363,13 @@ class PlayerController(private val app: DesktopApp) {
                     nextUp = nextTarget?.let { "T${it.season} E${it.episode} · ${it.episodeTitle ?: ""}" },
                     logFile = process.logFile,
                 )
+                // Pediste el siguiente con N o con el botón, pero no hay (último episodio o aún sin datos).
+                if (status.wantNext && nextTarget == null && !nextRequested) {
+                    if (!toldNoNext) process.osd("No hay siguiente episodio disponible.", 4)
+                    toldNoNext = true
+                } else if (!status.wantNext) {
+                    toldNoNext = false
+                }
                 if (!nextRequested && (status.wantNext || (status.ended && app.prefs.autoNext))) {
                     if (nextTarget != null) {
                         nextRequested = true
