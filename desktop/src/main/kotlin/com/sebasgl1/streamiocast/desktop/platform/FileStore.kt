@@ -3,6 +3,7 @@ package com.sebasgl1.streamiocast.desktop.platform
 import com.sebasgl1.streamiocast.platform.KeyValueStore
 import java.io.File
 import java.util.Properties
+import com.sebasgl1.streamiocast.platform.replaceFile
 
 /** Preferencias guardadas en un archivo .properties de la carpeta de la app. */
 class FileStore(private val file: File) : KeyValueStore {
@@ -38,10 +39,7 @@ class FileStore(private val file: File) : KeyValueStore {
             file.parentFile?.mkdirs()
             val tmp = File(file.path + ".tmp")
             tmp.outputStream().use { props.store(it, "Streamio Cast") }
-            if (!tmp.renameTo(file)) {
-                file.delete()
-                tmp.renameTo(file)
-            }
+            replaceFile(tmp, file)
         }
     }
 }

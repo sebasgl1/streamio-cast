@@ -43,6 +43,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import kotlin.coroutines.coroutineContext
+import com.sebasgl1.streamiocast.history.withProgress
+import com.sebasgl1.streamiocast.history.finished
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.ensureActive
 
 /** Lo que la ventana principal muestra del reproductor. */
 sealed interface PlayerState {
@@ -64,6 +68,9 @@ sealed interface PlayerState {
 /** Nombres de archivo con HDR o Dolby Vision ("DV", "DoVi", "HDR10+", "HLG"…). */
 private val HDR_NAME = Regex("""(?i)(?<![a-z0-9])(hdr(10)?\+?|dv|dovi|dolby[ ._-]?vision|hlg)(?![a-z0-9])""")
 
+/** Lo que mpv tiene abierto (o cargando): cambia de una sola vez al pasar de episodio. */
+private class Current(val request: PlaybackRequest, val sessionId: String)
+
 /** El vídeo abierto: de dónde sale (torrent o enlace) y cómo limpiarlo al terminar. */
 private class OpenMedia(val url: String, val torrent: TorrentStream?, val serverPath: String?)
 
@@ -79,23 +86,23 @@ class PlayerController(private val app: DesktopApp) {
     val state: StateFlow<PlayerState> = _state
 
     private var job: Job? = null
-    private var mpv: MpvProcess? = null
-    private var media: OpenMedia? = null
-    private var request: PlaybackRequest? = null
-    private var meta: MetaItem? = null
-    private var subsInSession: List<SessionSub> = emptyList()
-    private var nextTarget: WatchTarget? = null
+    @Volatile private var mpv: MpvProcess? = null
+    @Volatile private var media: OpenMedia? = null
+    @Volatile private var current: Current? = null
+    @Volatile private var meta: MetaItem? = null
+    @Volatile private var subsInSession: List<SessionSub> = emptyList()
+    @Volatile private var nextTarget: WatchTarget? = null
     private var lastPush = 0L
+    private var lastSave = 0L
 
     /** Pistas que mpv eligió solo al abrir el vídeo: solo se recuerda lo que cambies tú. */
-    private var baseline: Pair<SavedSubtitle?, String?>? = null
+    @Volatile private var baseline: Pair<SavedSubtitle?, String?>? = null
 
     private val prefs: PlaybackPrefs get() = app.playbackPrefs
 
     /** Reproduce [req]. [metaItem] (la ficha) sirve para el siguiente episodio; si falta, se pide. */
     fun play(req: PlaybackRequest, metaItem: MetaItem? = null) {
         stop()
-        request = req
         meta = metaItem
         nextTarget = null
         baseline = null
@@ -115,20 +122,37 @@ class PlayerController(private val app: DesktopApp) {
     fun stop() {
         job?.cancel()
         job = null
+        saveLast()
         mpv?.quit()
         mpv = null
         pushSync(force = true)
+        // Ya se subió: si no se olvida, más tarde se volvería a subir este avance viejo.
+        current = null
         cleanup()
         _state.value = PlayerState.Idle
     }
 
-    /** Al cerrar la app: mpv se cierra ya (sin el servidor local ya no podría seguir). */
-    fun shutdown() {
+    /**
+     * Al cerrar la app: mpv se cierra ya (sin el servidor local ya no podría seguir) y se espera, como
+     * mucho unos segundos, a que el avance quede guardado y subido a tu cuenta.
+     */
+    suspend fun shutdown() {
         job?.cancel()
+        saveLast()
         mpv?.kill()
         mpv = null
-        pushSync(force = true)
+        val upload = pushSync(force = true)
+        current = null
         cleanup()
+        withTimeoutOrNull(4_000) { upload?.join() }
+        withTimeoutOrNull(2_000) { app.history.flush() }
+    }
+
+    /** Lo último que dijo mpv, antes de cerrarlo. */
+    private fun saveLast() {
+        val now = current ?: return
+        val status = mpv?.readStatus() ?: return
+        if (status.session == now.sessionId && !status.loading) saveProgress(now.request.target, status, force = true)
     }
 
     fun dismissError() {
@@ -151,7 +175,8 @@ class PlayerController(private val app: DesktopApp) {
 
         // Si el vídeo ya está listo y los subtítulos no, se esperan unos segundos más (no siempre).
         _state.update { if (it is PlayerState.Preparing) it.copy(message = "Bajando subtítulos…") else it }
-        val subs = withTimeoutOrNull(8_000) { subsJob.await() } ?: emptyList()
+        val inTime = withTimeoutOrNull(8_000) { subsJob.await() }
+        val subs = inTime ?: emptyList()
         subsInSession = subs
 
         val entry = app.history.get(req.target.videoId)
@@ -197,8 +222,23 @@ class PlayerController(private val app: DesktopApp) {
         _state.value = PlayerState.Preparing(title, "Abriendo el reproductor…", media?.torrent?.let { app.torrents.stats(it) })
         val process = MpvProcess.launch(opened.url, session, args, extraPath)
         mpv = process
-        loadNextEpisodeInfo(req)
+        val now = Current(req, session.id)
+        current = now
+        val nextInfo = launch { loadNextEpisodeInfo(now) }
+        // Los subtítulos que no alcanzaron a bajar se agregan al menú cuando lleguen.
+        val late = launch { if (inTime == null) addLateSubtitles(process, now, subsJob.await()) }
         monitor(process)
+        nextInfo.cancel()
+        late.cancel()
+        subsJob.cancel()
+    }
+
+    private fun addLateSubtitles(process: MpvProcess, now: Current, subs: List<SessionSub>) {
+        if (subs.isEmpty() || current !== now) return
+        subsInSession = subs
+        // El que se active ahora lo puso la app: no cuenta como elección tuya.
+        baseline = null
+        process.addSubtitles(buildSession(now.request, subs))
     }
 
     // --- Fuente del vídeo --------------------------------------------------------------
@@ -207,7 +247,7 @@ class PlayerController(private val app: DesktopApp) {
         val hash = req.infoHash
         if (hash != null) {
             val stream = app.torrents.open(
-                TorrentRequest(hash, req.fileIdx, req.filename, req.trackers),
+                TorrentRequest(hash, req.fileIdx, req.filename, req.trackers, req.target.season, req.target.episode),
             ) { message -> _state.update { if (it is PlayerState.Preparing) it.copy(message = message) else it } }
             val path = app.server.register(stream, stream.fileName)
             return OpenMedia(app.server.localUrl(path), stream, path)
@@ -219,6 +259,10 @@ class PlayerController(private val app: DesktopApp) {
     private fun cleanup() {
         val m = media ?: return
         media = null
+        release(m)
+    }
+
+    private fun release(m: OpenMedia) {
         m.serverPath?.let { runCatching { app.server.unregister(it) } }
         m.torrent?.let { runCatching { app.torrents.close(it) } }
     }
@@ -339,20 +383,26 @@ class PlayerController(private val app: DesktopApp) {
 
     // --- Seguimiento -------------------------------------------------------------------------
 
-    private suspend fun monitor(process: MpvProcess) {
+    private suspend fun monitor(process: MpvProcess) = coroutineScope {
         var ticks = 0
-        var lastSaved: MpvStatus? = null
-        var nextRequested = false
-        var toldNoNext = false
-        while (coroutineContext.isActive) {
+        var opened = false
+        var nextJob: Job? = null
+        // Cada pedido de "siguiente" se atiende una vez; el paso automático, una vez por vídeo.
+        var wantHandled = false
+        var autoTriedFor: Current? = null
+        while (isActive) {
             delay(1_000)
-            val req = request ?: break
-            val status = process.readStatus()
+            val now = current ?: break
+            val req = now.request
+            // Un estado del vídeo anterior (mpv aún no lee la orden de cambiar) no cuenta.
+            val status = process.readStatus()?.takeIf { it.session == now.sessionId }
             val stats = media?.torrent?.let { app.torrents.stats(it) }
-            if (status != null) {
-                lastSaved = status
+            if (status != null && !status.loading) {
+                opened = true
                 saveProgress(req.target, status)
                 rememberTracks(req.target, status)
+            }
+            if (status != null) {
                 _state.value = PlayerState.Playing(
                     title = req.title,
                     stats = stats,
@@ -363,21 +413,19 @@ class PlayerController(private val app: DesktopApp) {
                     nextUp = nextTarget?.let { "T${it.season} E${it.episode} · ${it.episodeTitle ?: ""}" },
                     logFile = process.logFile,
                 )
-                // Pediste el siguiente con N o con el botón, pero no hay (último episodio o aún sin datos).
-                if (status.wantNext && nextTarget == null && !nextRequested) {
-                    if (!toldNoNext) process.osd("No hay siguiente episodio disponible.", 4)
-                    toldNoNext = true
-                } else if (!status.wantNext) {
-                    toldNoNext = false
-                }
-                if (!nextRequested && (status.wantNext || (status.ended && app.prefs.autoNext))) {
-                    if (nextTarget != null) {
-                        nextRequested = true
+                val asked = status.wantNext && !wantHandled
+                wantHandled = status.wantNext
+                val auto = status.ended && app.prefs.autoNext && autoTriedFor !== now
+                if (nextJob?.isActive != true) {
+                    if (nextTarget != null && (asked || auto)) {
+                        if (auto) autoTriedFor = now
+                        saveProgress(req.target, status, force = true)
                         pushSync(force = true)
-                        if (playNextInSameWindow(process)) {
-                            nextRequested = false
-                            lastSaved = null
-                        }
+                        // Aparte: buscar el episodio puede tardar y mientras tanto se sigue guardando.
+                        nextJob = launch { playNextInSameWindow(process, now) }
+                    } else if (asked) {
+                        // Pediste el siguiente pero no hay (último episodio o aún sin datos).
+                        process.osd("No hay siguiente episodio disponible.", 4)
                     }
                 }
             } else if (_state.value is PlayerState.Preparing) {
@@ -386,24 +434,39 @@ class PlayerController(private val app: DesktopApp) {
             if (++ticks % 120 == 0) pushSync()
             if (!process.isAlive || status?.quit == true) break
         }
+        nextJob?.cancelAndJoin()
         // Cerraste mpv: se guarda y se suelta el torrent.
-        lastSaved?.let { saveProgress(request?.target ?: return@let, it) }
+        saveLast()
         pushSync(force = true)
+        val title = current?.request?.title.orEmpty()
+        // El estado "quit" llega un instante antes de que mpv termine de cerrarse.
+        for (i in 1..20) if (process.isAlive) delay(100)
+        val code = process.exitCode ?: 0
+        current = null
         cleanup()
         mpv = null
-        _state.value = PlayerState.Idle
+        _state.value = if (code != 0) {
+            PlayerState.Failed(
+                title,
+                if (opened) "El reproductor se cerró por un error (código $code). Vuelve a abrirlo: sigue donde ibas." else
+                    "El reproductor no pudo abrir este vídeo (código $code). Prueba con otro stream.",
+                process.logFile,
+            )
+        } else {
+            PlayerState.Idle
+        }
     }
 
-    private fun saveProgress(target: WatchTarget, s: MpvStatus) {
-        if (s.positionMs < 5_000) return
-        app.history.update(target) {
-            it.copy(
-                positionMs = s.positionMs,
-                durationMs = if (s.durationMs > 0) s.durationMs else it.durationMs,
-                watched = it.watched || isWatched(s.positionMs, s.durationMs),
-                hidden = false,
-            )
-        }
+    /** Guarda dónde vas, como mucho cada 10 s (o ya mismo si pausas, termina o [force]). */
+    private fun saveProgress(target: WatchTarget, s: MpvStatus, force: Boolean = false) {
+        if (s.loading || s.positionMs < 5_000) return
+        val now = System.currentTimeMillis()
+        val before = app.history.get(target.videoId)
+        // En pausa la posición no cambia: se escribe una sola vez.
+        if (before?.positionMs == s.positionMs) return
+        if (!force && !s.paused && !s.ended && now - lastSave < 10_000) return
+        lastSave = now
+        app.history.update(target) { it.withProgress(s.positionMs, s.durationMs) }
         if (isWatched(s.positionMs, s.durationMs)) {
             nextTarget?.let { next ->
                 if (app.history.get(next.videoId) == null) app.history.update(next) { it.copy(upNext = true) }
@@ -441,15 +504,15 @@ class PlayerController(private val app: DesktopApp) {
     }
 
     /** Sube a tu cuenta de Stremio dónde vas (cada 2 minutos y al cerrar). */
-    private fun pushSync(force: Boolean = false) {
-        val req = request ?: return
+    private fun pushSync(force: Boolean = false): Job? {
+        val req = current?.request ?: return null
         val now = System.currentTimeMillis()
-        if (!force && now - lastPush < 20_000) return
-        val entry = app.history.get(req.target.videoId) ?: return
-        if (entry.positionMs < 5_000 && !entry.watched) return
+        if (!force && now - lastPush < 20_000) return null
+        val entry = app.history.get(req.target.videoId) ?: return null
+        if (entry.positionMs < 5_000 && !entry.watched) return null
         lastPush = now
         val t = req.target
-        app.sync.push(
+        return app.sync.push(
             ProgressInput(
                 metaId = t.metaId,
                 type = t.type,
@@ -458,7 +521,7 @@ class PlayerController(private val app: DesktopApp) {
                 videoId = t.videoId,
                 positionMs = entry.positionMs,
                 durationMs = entry.durationMs,
-                watched = entry.watched,
+                watched = entry.finished,
                 nextVideoId = nextTarget?.videoId,
             ),
         )
@@ -466,55 +529,61 @@ class PlayerController(private val app: DesktopApp) {
 
     // --- Siguiente episodio ------------------------------------------------------------------
 
-    private suspend fun loadNextEpisodeInfo(req: PlaybackRequest) {
+    private suspend fun loadNextEpisodeInfo(now: Current) {
+        val req = now.request
         if (req.target.season == null) return
         val m: MetaItem = meta
             ?: runCatching { app.repo.fetchMeta(req.target.type, req.target.metaId) }.getOrNull()?.also { meta = it }
             ?: return
         val next = nextEpisodeVideo(m.videos, req.target.videoId) ?: return
-        nextTarget = watchTargetFor(m, next)
+        // Si mientras tanto se pasó a otro episodio, este dato ya no sirve.
+        if (current === now) nextTarget = watchTargetFor(m, next)
     }
 
     /** Busca el stream del siguiente episodio (mismo grupo de calidad) y lo carga en la misma ventana. */
-    private suspend fun playNextInSameWindow(process: MpvProcess): Boolean {
-        val target = nextTarget ?: return false
-        val current = request ?: return false
+    private suspend fun playNextInSameWindow(process: MpvProcess, now: Current) {
+        val target = nextTarget ?: return
         process.osd("Cargando T${target.season} E${target.episode}…", 30)
         val outcome = runCatching { app.repo.fetchStreams(target.type, target.videoId) }.getOrNull()
         val sorted = outcome?.results?.sortedWith(pcStreamComparator()).orEmpty()
-        val pick = pickNextStream(sorted, current.bingeGroup, StreamFilter.ALL)
+        val pick = pickNextStream(sorted, now.request.bingeGroup, StreamFilter.ALL)
         if (pick == null) {
-            process.osd("No encontré streams para el siguiente episodio.", 6)
-            return false
+            process.osd("No encontré streams para el siguiente episodio. Tecla N para intentar de nuevo.", 6)
+            return
         }
         val nextReq = pick.toPlayback(target).copy(autoNext = true)
-        val old = media
-        return try {
+        var fresh: OpenMedia? = null
+        try {
             val subsDir = File(AppDirs.cache, "subs/${System.nanoTime()}")
-            val (opened, subs) = coroutineScope {
+            val subs = coroutineScope {
                 val subsJob = async { runCatching { prepareSubtitles(nextReq, subsDir) }.getOrDefault(emptyList()) }
-                val m = openMedia(nextReq)
-                m to (withTimeoutOrNull(8_000) { subsJob.await() } ?: emptyList())
+                fresh = openMedia(nextReq)
+                (withTimeoutOrNull(8_000) { subsJob.await() } ?: emptyList()).also { subsJob.cancel() }
             }
-            media = opened
-            request = nextReq
-            subsInSession = subs
+            app.history.update(nextReq.target) { it.copy(lastStream = nextReq.toSaved(), hidden = false) }
+            val session = buildSession(nextReq, subs)
+            val resumeAt = resumePosition(app.history.get(target.videoId)) ?: 0L
+            coroutineContext.ensureActive()
+            // Desde aquí todo es del episodio nuevo (sin pausas en medio: nadie ve el cambio a medias).
+            val old = media
+            val next = Current(nextReq, session.id)
             nextTarget = null
             baseline = null
-            app.history.update(nextReq.target) { it.copy(lastStream = nextReq.toSaved(), hidden = false) }
-            process.load(opened.url, buildSession(nextReq, subs), resumePosition(app.history.get(target.videoId)) ?: 0L)
+            subsInSession = subs
+            media = fresh
+            fresh = null
+            current = next
+            process.load(media!!.url, session, resumeAt)
             // El anterior ya no se usa (si es el mismo pack de temporada, el motor lo reutiliza).
-            old?.let { o ->
-                o.serverPath?.let { runCatching { app.server.unregister(it) } }
-                o.torrent?.let { runCatching { app.torrents.close(it) } }
-            }
-            loadNextEpisodeInfo(nextReq)
-            true
+            old?.let { release(it) }
+            loadNextEpisodeInfo(next)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             process.osd("No se pudo abrir el siguiente episodio: ${e.message}", 8)
-            false
+        } finally {
+            // Se canceló o falló antes de usarlo: no dejar el torrent abierto.
+            fresh?.let { release(it) }
         }
     }
 }

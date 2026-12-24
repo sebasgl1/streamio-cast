@@ -47,6 +47,9 @@ import com.sebasgl1.streamiocast.desktop.player.MpvProcess
 import com.sebasgl1.streamiocast.desktop.player.RifePack
 import kotlinx.coroutines.launch
 import java.awt.Desktop
+import androidx.compose.material3.AlertDialog
+import com.sebasgl1.streamiocast.data.Addon
+import com.sebasgl1.streamiocast.desktop.platform.UpdateCheck
 
 @Composable
 fun SettingsScreen() {
@@ -141,7 +144,6 @@ private fun SmoothnessSettings() {
     val tick by prefs.changes.collectAsState()
     tick.hashCode()
     val rifeState by DesktopApp.rife.state.collectAsState()
-    val scope = rememberCoroutineScope()
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Smoothness.entries.forEach { mode ->
@@ -154,7 +156,7 @@ private fun SmoothnessSettings() {
         when (val s = rifeState) {
             RifePack.State.Missing -> {
                 Text("Hay que bajar el paquete de IA (VapourSynth + RIFE, gratis desde GitHub). Se baja una sola vez.")
-                Button(onClick = { scope.launch { DesktopApp.rife.install() } }) { Text("Bajar fluidez IA") }
+                Button(onClick = { DesktopApp.scope.launch { DesktopApp.rife.install() } }) { Text("Bajar fluidez IA") }
             }
             is RifePack.State.Downloading -> {
                 Text("Bajando… ${s.percent} %")
@@ -183,7 +185,7 @@ private fun SmoothnessSettings() {
             }
             is RifePack.State.Failed -> {
                 Text("No se pudo bajar: ${s.message}", color = Warn)
-                Button(onClick = { scope.launch { DesktopApp.rife.install() } }) { Text("Intentar de nuevo") }
+                Button(onClick = { DesktopApp.scope.launch { DesktopApp.rife.install() } }) { Text("Intentar de nuevo") }
             }
         }
     }
@@ -291,6 +293,22 @@ private fun AddonSettings() {
     val scope = rememberCoroutineScope()
     var url by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
+    var removing by remember { mutableStateOf<Addon?>(null) }
+
+    removing?.let { addon ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("¿Quitar ${addon.manifest.name.ifBlank { addon.manifest.id }}?") },
+            text = { Text("Dejarás de ver sus catálogos y streams en este PC. Puedes volver a añadirlo con su URL.") },
+            confirmButton = {
+                Button(onClick = {
+                    repo.removeAddon(addon)
+                    removing = null
+                }) { Text("Quitar") }
+            },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancelar") } },
+        )
+    }
 
     addons.forEach { addon ->
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -302,7 +320,7 @@ private fun AddonSettings() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconButton(onClick = { repo.removeAddon(addon) }) { Icon(Icons.Filled.Delete, contentDescription = "Quitar addon") }
+            IconButton(onClick = { removing = addon }) { Icon(Icons.Filled.Delete, contentDescription = "Quitar addon") }
         }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -322,6 +340,9 @@ private fun AddonSettings() {
 @Composable
 private fun About() {
     Text("Streamio Cast para Windows · versión ${AppVersion.label}")
+    val scope = rememberCoroutineScope()
+    var updateMessage by remember { mutableStateOf<String?>(null) }
+    updateMessage?.let { Text(it, color = MaterialTheme.colorScheme.secondary) }
     Text(
         "Reproductor: mpv con decodificación por hardware (D3D11), salida gpu-next y controles uosc.",
         style = MaterialTheme.typography.bodySmall,
@@ -329,6 +350,16 @@ private fun About() {
     )
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedButton(onClick = { runCatching { Desktop.getDesktop().open(AppDirs.data) } }) { Text("Abrir carpeta de datos") }
+        OutlinedButton(onClick = {
+            scope.launch {
+                val ok = UpdateCheck.run()
+                updateMessage = when {
+                    !ok -> "No pude consultar GitHub. Revisa tu conexión."
+                    UpdateCheck.available.value != null -> "Hay una versión nueva (mira el aviso de abajo)."
+                    else -> "Ya tienes la última versión."
+                }
+            }
+        }) { Text("Buscar actualizaciones") }
         val playerState by DesktopApp.player.state.collectAsState()
         OutlinedButton(
             enabled = playerState is com.sebasgl1.streamiocast.desktop.player.PlayerState.Idle,

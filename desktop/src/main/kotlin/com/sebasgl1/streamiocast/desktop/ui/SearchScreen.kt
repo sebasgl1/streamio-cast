@@ -44,6 +44,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 
 /** Lo último buscado (al volver de una ficha sigue ahí). */
 private object SearchState {
@@ -59,12 +62,19 @@ fun SearchScreen(nav: Navigator) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
-    fun search() {
+    // Una búsqueda nueva cancela la anterior: así una respuesta vieja no tapa la nueva.
+    var job by remember { mutableStateOf<Job?>(null) }
+    fun search(waitMs: Long = 0) {
+        job?.cancel()
         val q = SearchState.query.trim()
-        if (q.isEmpty()) return
-        loading = true
-        SearchState.message = null
-        scope.launch {
+        if (q.length < 2) {
+            loading = false
+            return
+        }
+        job = scope.launch {
+            delay(waitMs)
+            loading = true
+            SearchState.message = null
             val addons = DesktopApp.repo.addons.value
             val found = coroutineScope {
                 addons.flatMap { addon -> addon.manifest.catalogs.filter { it.supportsSearch }.map { addon to it } }
@@ -72,6 +82,7 @@ fun SearchScreen(nav: Navigator) {
                         async { runCatching { DesktopApp.repo.fetchCatalog(addon, catalog, search = q) }.getOrDefault(emptyList()) }
                     }.awaitAll()
             }.flatten().distinctBy { it.type + it.id }
+            ensureActive()
             SearchState.results = found
             SearchState.message = if (found.isEmpty()) "No encontré nada para \"$q\"." else null
             loading = false
@@ -82,7 +93,10 @@ fun SearchScreen(nav: Navigator) {
         Text("Buscar", style = MaterialTheme.typography.headlineMedium)
         OutlinedTextField(
             value = SearchState.query,
-            onValueChange = { SearchState.query = it },
+            onValueChange = {
+                SearchState.query = it
+                search(waitMs = 450)
+            },
             modifier = Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent { e ->
                 if (e.type == KeyEventType.KeyDown && (e.key == Key.Enter || e.key == Key.NumPadEnter)) {
                     search()
@@ -93,7 +107,7 @@ fun SearchScreen(nav: Navigator) {
             },
             singleLine = true,
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            placeholder = { Text("Película o serie… (Enter para buscar)") },
+            placeholder = { Text("Película o serie…") },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { search() }, onDone = { search() }),
         )

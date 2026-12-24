@@ -56,6 +56,8 @@ import com.sebasgl1.streamiocast.desktop.DesktopApp
 import com.sebasgl1.streamiocast.history.watchTargetFor
 import com.sebasgl1.streamiocast.player.toPlayback
 import kotlin.math.min
+import androidx.compose.material3.Button
+import kotlinx.coroutines.CancellationException
 
 /**
  * Orden "Recomendado" para el PC: mpv reproduce cualquier formato, así que solo cuentan las
@@ -84,6 +86,11 @@ private fun health(r: StreamResult): Int {
 private object StreamsCache {
     var key: String? = null
     var outcome: StreamsOutcome? = null
+    var at = 0L
+
+    /** Los seeds cambian: pasados 10 minutos se pide de nuevo. */
+    fun get(wanted: String): StreamsOutcome? =
+        outcome.takeIf { key == wanted && System.currentTimeMillis() - at < 10 * 60_000L }
 }
 
 @Composable
@@ -91,7 +98,7 @@ fun StreamsScreen(nav: Navigator, screen: Screen.Streams) {
     val meta = screen.meta
     val target = remember(screen) { watchTargetFor(meta, screen.video) }
     val cacheKey = "${target.type}/${target.videoId}"
-    var outcome by remember(screen) { mutableStateOf(StreamsCache.outcome.takeIf { StreamsCache.key == cacheKey }) }
+    var outcome by remember(screen) { mutableStateOf(StreamsCache.get(cacheKey)) }
     var loading by remember(screen) { mutableStateOf(outcome == null) }
 
     val prefs = DesktopApp.playbackPrefs
@@ -100,13 +107,30 @@ fun StreamsScreen(nav: Navigator, screen: Screen.Streams) {
     var language by remember { mutableStateOf(prefs.streamLanguage) }
     var query by remember(screen) { mutableStateOf("") }
 
-    LaunchedEffect(screen) {
-        if (outcome != null) return@LaunchedEffect
-        val result = runCatching { DesktopApp.repo.fetchStreams(target.type, target.videoId) }.getOrNull()
+    var attempt by remember(screen) { mutableStateOf(0) }
+    LaunchedEffect(screen, attempt) {
+        if (!loading) return@LaunchedEffect
+        val result = try {
+            // Se muestran a medida que responde cada addon.
+            DesktopApp.repo.fetchStreams(target.type, target.videoId) { partial -> outcome = partial }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
         outcome = result
-        StreamsCache.key = cacheKey
-        StreamsCache.outcome = result
+        // Un fallo no se recuerda: al volver se intenta de nuevo.
+        if (result != null && result.results.isNotEmpty()) {
+            StreamsCache.key = cacheKey
+            StreamsCache.outcome = result
+            StreamsCache.at = System.currentTimeMillis()
+        }
         loading = false
+    }
+    val retry: () -> Unit = {
+        outcome = null
+        loading = true
+        attempt++
     }
 
     val all = outcome?.results.orEmpty()
@@ -193,14 +217,29 @@ fun StreamsScreen(nav: Navigator, screen: Screen.Streams) {
             }
         }
         when {
-            loading -> item {
+            loading && all.isEmpty() -> item {
                 Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             }
-            outcome == null -> item { Text("No pude pedir los streams. Revisa tu conexión.", color = Warn) }
-            all.isEmpty() -> item { Text("Ningún addon trajo streams para esto.", color = Warn) }
+            outcome == null -> item { RetryLine("No pude pedir los streams. Revisa tu conexión.", retry) }
+            all.isEmpty() -> item {
+                if (outcome?.queried == 0) {
+                    Text("Ningún addon instalado ofrece streams para esto. Añade uno (por ejemplo Torrentio) en Ajustes.", color = Warn)
+                } else {
+                    RetryLine("Ningún addon trajo streams para esto.", retry)
+                }
+            }
             shown.isEmpty() -> item {
                 Text(
                     "Ningún stream coincide con el filtro (${all.size} en total). Prueba \"Todos los idiomas\".",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (loading && all.isNotEmpty()) {
+            item {
+                Text(
+                    "Esperando a los demás addons…",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -223,13 +262,21 @@ fun StreamsScreen(nav: Navigator, screen: Screen.Streams) {
     }
 }
 
+@Composable
+private fun RetryLine(message: String, onRetry: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(message, color = Warn)
+        Button(onClick = onRetry) { Text("Reintentar") }
+    }
+}
+
 /** Lista de episodios de la temporada elegida, con el actual marcado. */
 @Composable
 private fun EpisodePicker(meta: MetaItem, current: Video?, onPick: (Video) -> Unit) {
     val history by DesktopApp.history.entries.collectAsState()
     val seasons = remember(meta) { meta.videos.mapNotNull { it.season }.distinct().sorted() }
     var season by remember(meta.id, current?.id) { mutableStateOf(current?.season ?: seasons.firstOrNull { it > 0 } ?: seasons.firstOrNull() ?: 0) }
-    val episodes = remember(meta, season) { meta.videos.filter { it.season == season }.sortedBy { it.episode ?: 0 } }
+    val episodes = remember(meta, season) { meta.videos.filter { it.season == season }.distinctBy { it.id }.sortedBy { it.episode ?: 0 } }
     val listState = rememberLazyListState()
     LaunchedEffect(season, current?.id) {
         val index = episodes.indexOfFirst { it.id == current?.id }

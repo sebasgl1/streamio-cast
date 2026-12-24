@@ -26,10 +26,10 @@ object DesktopApp {
     val history: WatchHistory by lazy { WatchHistory(AppDirs.data) }
     val sync: StremioSync by lazy { StremioSync(repo, history) }
     val subtitles: SubtitleRepository by lazy { SubtitleRepository(repo) }
-    val server: LocalStreamServer by lazy { LocalStreamServer().apply { start() } }
+    val server: LocalStreamServer by lazy { LocalStreamServer(loopbackOnly = true).apply { start() } }
     val torrents: TorrentEngine by lazy {
         NativeLibs.prepareLibtorrent()
-        TorrentEngine(AppDirs.cache, posixDiskIo = false)
+        TorrentEngine(AppDirs.cache, posixDiskIo = false, readAheadBytes = 48L * 1024 * 1024)
     }
     val rife: RifePack by lazy { RifePack(AppDirs.data) }
     val player: PlayerController by lazy { PlayerController(this) }

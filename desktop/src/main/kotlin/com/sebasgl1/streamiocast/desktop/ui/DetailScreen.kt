@@ -66,13 +66,16 @@ fun DetailScreen(nav: Navigator, screen: Screen.Detail) {
     var meta by remember(screen) { mutableStateOf(MetaCache.get(screen.type, screen.id) ?: screen.preview) }
     var loading by remember(screen) { mutableStateOf(MetaCache.get(screen.type, screen.id) == null) }
     var failed by remember(screen) { mutableStateOf(false) }
-    LaunchedEffect(screen) {
+    var attempt by remember(screen) { mutableStateOf(0) }
+    LaunchedEffect(screen, attempt) {
         if (MetaCache.get(screen.type, screen.id) != null) return@LaunchedEffect
+        failed = false
+        loading = true
         val loaded = runCatching { DesktopApp.repo.fetchMeta(screen.type, screen.id) }.getOrNull()
         if (loaded != null) {
             MetaCache.put(loaded)
             meta = loaded
-        } else if (meta == null) {
+        } else {
             failed = true
         }
         loading = false
@@ -98,11 +101,12 @@ fun DetailScreen(nav: Navigator, screen: Screen.Detail) {
 
         when {
             m == null && loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            m == null || failed -> Column(Modifier.padding(24.dp)) {
+            m == null -> Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 BackButton(nav)
-                Text("No pude abrir esta ficha.", color = Warn)
+                Text("No pude abrir esta ficha. Revisa tu conexión.", color = Warn)
+                Button(onClick = { attempt++ }) { Text("Reintentar") }
             }
-            else -> DetailContent(nav, m, history, loading)
+            else -> DetailContent(nav, m, history, loading, failed) { attempt++ }
         }
     }
 }
@@ -115,8 +119,17 @@ private fun BackButton(nav: Navigator) {
 }
 
 @Composable
-private fun DetailContent(nav: Navigator, meta: MetaItem, history: Map<String, WatchEntry>, loading: Boolean) {
-    val isSeries = meta.videos.any { it.season != null }
+private fun DetailContent(
+    nav: Navigator,
+    meta: MetaItem,
+    history: Map<String, WatchEntry>,
+    loading: Boolean,
+    failed: Boolean,
+    onRetry: () -> Unit,
+) {
+    val hasEpisodes = meta.videos.any { it.season != null }
+    // Una serie sigue siendo serie mientras llegan sus episodios (no mostrar "Ver" como en una película).
+    val isSeries = hasEpisodes || (meta.type == "series" && (loading || failed))
     val seasons = remember(meta) { meta.videos.mapNotNull { it.season }.distinct().sorted() }
     val resume = remember(history, meta.id) {
         continueWatching(history.values, limit = Int.MAX_VALUE).firstOrNull { it.target.metaId == meta.id }
@@ -125,7 +138,7 @@ private fun DetailContent(nav: Navigator, meta: MetaItem, history: Map<String, W
     var season by remember(meta.id) {
         mutableStateOf(resumeVideo?.season ?: seasons.firstOrNull { it > 0 } ?: seasons.firstOrNull() ?: 0)
     }
-    val episodes = remember(meta, season) { meta.videos.filter { it.season == season }.sortedBy { it.episode ?: 0 } }
+    val episodes = remember(meta, season) { meta.videos.filter { it.season == season }.distinctBy { it.id }.sortedBy { it.episode ?: 0 } }
 
     // A medias y con stream recordado: retoma directo. Si no, la lista de streams.
     fun open(video: Video?) {
@@ -162,6 +175,12 @@ private fun DetailContent(nav: Navigator, meta: MetaItem, history: Map<String, W
                         Text(it, maxLines = 7, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                     }
                     if (loading) LinearProgressIndicator(Modifier.width(160.dp))
+                    if (failed) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("No pude cargar los detalles.", color = Warn)
+                            TextButton(onClick = onRetry) { Text("Reintentar") }
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 8.dp)) {
                         if (isSeries) {
                             if (resume != null && resumeVideo != null) {
@@ -188,7 +207,7 @@ private fun DetailContent(nav: Navigator, meta: MetaItem, history: Map<String, W
             }
         }
 
-        if (isSeries) {
+        if (hasEpisodes) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     SectionTitle("Episodios", Modifier.weight(1f))

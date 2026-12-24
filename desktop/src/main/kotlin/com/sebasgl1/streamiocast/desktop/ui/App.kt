@@ -31,7 +31,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -42,12 +41,25 @@ import com.sebasgl1.streamiocast.desktop.player.PlayerState
 import com.sebasgl1.streamiocast.history.formatClock
 import com.sebasgl1.streamiocast.torrent.TorrentStats
 import java.awt.Desktop
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
+import com.sebasgl1.streamiocast.desktop.platform.UpdateCheck
+import java.net.URI
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun App() {
+fun App(nav: Navigator) {
     StreamioTheme {
-        val nav = remember { Navigator() }
-        Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            // El botón "atrás" del ratón.
+            modifier = Modifier.fillMaxSize().onPointerEvent(PointerEventType.Press, PointerEventPass.Initial) { event ->
+                if (event.button == PointerButton.Back) nav.back()
+            },
+        ) {
             Row(Modifier.fillMaxSize()) {
                 NavigationRail(
                     containerColor = MaterialTheme.colorScheme.surface,
@@ -91,9 +103,28 @@ fun App() {
                             is Screen.Streams -> StreamsScreen(nav, screen)
                         }
                     }
+                    UpdateBar()
                     PlayerBar()
                 }
             }
+        }
+    }
+}
+
+/** Aviso discreto de que hay una versión más nueva. */
+@Composable
+private fun UpdateBar() {
+    val update by UpdateCheck.available.collectAsState()
+    val u = update ?: return
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Hay una versión nueva: 1.0.${u.build}", modifier = Modifier.weight(1f))
+            Button(onClick = { runCatching { Desktop.getDesktop().browse(URI(u.page)) } }) { Text("Ver y descargar") }
+            TextButton(onClick = { UpdateCheck.dismiss() }) { Text("Ahora no") }
         }
     }
 }

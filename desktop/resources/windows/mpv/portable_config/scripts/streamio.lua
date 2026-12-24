@@ -20,6 +20,8 @@ end
 local session = {}
 local status = { pos = 0, duration = 0, paused = false, ended = false, want_next = false, notes = {} }
 local last_command = 0
+-- Mientras carga un vídeo, mpv todavía da la posición del anterior: no se le cuenta a la app.
+local loading = true
 local subs_added_for = nil
 
 -- --- Utilidades ----------------------------------------------------------------------
@@ -199,12 +201,12 @@ local function apply_nvidia()
         table.insert(parts, "scale=" .. string.format("%.1f", scale))
         table.insert(parts, "scaling-mode=nvidia")
     end
-    -- RTX Video no acepta 10 bits en SDR: se pasa a 8 bits (no se pierde nada visible en SDR).
-    if vp.pixelformat and vp.pixelformat ~= "nv12" and not hdr_source then
-        table.insert(parts, "format=nv12")
-    end
     if want_hdr then
+        -- Sin "format": con RTX Video HDR mpv elige solo el de 10 bits; forzar nv12 daña los colores.
         table.insert(parts, "nvidia-true-hdr")
+    elseif vp.pixelformat and vp.pixelformat ~= "nv12" then
+        -- Super Resolution no acepta 10 bits en SDR: se pasa a 8 bits.
+        table.insert(parts, "format=nv12")
     end
     spec = spec .. table.concat(parts, ":")
 
@@ -237,8 +239,15 @@ end
 
 local function write_status()
     if not session.statusFile then return end
-    status.pos = mp.get_property_number("time-pos") or status.pos
-    status.duration = mp.get_property_number("duration") or status.duration
+    status.session = session.id
+    status.loading = loading
+    if loading then
+        status.pos = 0
+        status.duration = 0
+    else
+        status.pos = mp.get_property_number("time-pos") or status.pos
+        status.duration = mp.get_property_number("duration") or status.duration
+    end
     status.paused = mp.get_property_bool("pause") or false
     status.path = mp.get_property("path")
 
@@ -256,14 +265,7 @@ end
 
 -- --- Órdenes de la app -------------------------------------------------------------------
 
-local function check_commands()
-    if not session.commandFile then return end
-    local text = read_file(session.commandFile)
-    if not text then return end
-    local cmd = utils.parse_json(text)
-    if not cmd or not cmd.seq or cmd.seq <= last_command then return end
-    last_command = cmd.seq
-
+local function run_command(cmd)
     if cmd.action == "osd" then
         mp.osd_message(cmd.text or "", cmd.seconds or 4)
     elseif cmd.action == "load" then
@@ -275,14 +277,40 @@ local function check_commands()
         status.ended = false
         status.want_next = false
         status.notes = {}
+        loading = true
         subs_added_for = nil
         mp.set_property("force-media-title", session.title or "")
         -- Inicio solo para este archivo (el --start con el que se abrió mpv era del primero).
         local start = "0"
         if cmd.start and cmd.start > 0 then start = string.format("%.1f", cmd.start) end
+        -- Al terminar un vídeo mpv queda en pausa (keep-open) y el siguiente la heredaba.
+        mp.set_property_bool("pause", false)
         mp.commandv("loadfile", cmd.url, "replace", "-1", "start=" .. start)
+    elseif cmd.action == "subs" then
+        -- Subtítulos que terminaron de bajar con el vídeo ya abierto.
+        if cmd.session then session.subs = load_session(cmd.session).subs end
+        if not loading then
+            subs_added_for = nil
+            add_subtitles()
+            mp.add_timeout(0.3, maybe_hide_subs_for_audio)
+        end
     elseif cmd.action == "quit" then
         mp.command("quit")
+    end
+end
+
+-- La app deja las últimas órdenes juntas, para que no se pierda ninguna si llegan muy seguidas.
+local function check_commands()
+    if not session.commandFile then return end
+    local text = read_file(session.commandFile)
+    if not text then return end
+    local data = utils.parse_json(text)
+    if not data or not data.commands then return end
+    for _, cmd in ipairs(data.commands) do
+        if cmd.seq and cmd.seq > last_command then
+            last_command = cmd.seq
+            run_command(cmd)
+        end
     end
 end
 
@@ -311,15 +339,16 @@ end
 
 -- Botón "Siguiente episodio" en la barra de uosc (button:streamio-next en uosc.conf).
 local function update_next_button()
-    mp.commandv("script-message-to", "uosc", "set-button", "streamio-next", utils.format_json({
+    mp.commandv("script-message-to", "uosc", "set-button", "streamio-next", (utils.format_json({
         icon = "skip_next",
         tooltip = "Siguiente episodio (N)",
         command = "script-binding streamio/streamio-next",
         hide = not session.series,
-    }))
+    })))
 end
 
 mp.register_event("file-loaded", function()
+    loading = false
     update_next_button()
     rescue_video_if_ai_failed()
     add_subtitles()
@@ -366,6 +395,27 @@ mp.add_key_binding("n", "streamio-next", function()
     -- Si la app no lo carga (por ejemplo, era el último), el pedido se olvida para no repetirse solo.
     if want_next_timer then want_next_timer:kill() end
     want_next_timer = mp.add_timeout(6, function() status.want_next = false end)
+end)
+
+-- ¿La tarjeta no alcanza? Si se saltan muchos cuadros seguidos, se avisa con qué ajuste bajar.
+local last_drops = nil
+local slow_rounds = 0
+mp.add_periodic_timer(10, function()
+    local drops = (mp.get_property_number("frame-drop-count") or 0) + (mp.get_property_number("decoder-frame-drop-count") or 0)
+    local before = last_drops
+    last_drops = drops
+    if loading or not before or drops < before or mp.get_property_bool("pause") or mp.get_property_bool("paused-for-cache") then
+        slow_rounds = 0
+        return
+    end
+    local fps = mp.get_property_number("estimated-vf-fps") or 24
+    if drops - before > fps then slow_rounds = slow_rounds + 1 else slow_rounds = 0 end
+    if slow_rounds == 2 and not status.notes.slow then
+        local tip = "Prueba con Super Resolution más baja o apagada."
+        if session.smooth == "AI" then tip = "Prueba el modelo liviano o apaga IA + Super Resolution en Ajustes." end
+        note("slow", "La tarjeta no alcanza a procesar este vídeo. " .. tip)
+        mp.osd_message("La tarjeta no alcanza a procesar este vídeo.\n" .. tip, 6)
+    end
 end)
 
 mp.register_event("shutdown", function()

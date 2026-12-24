@@ -59,6 +59,11 @@ class DesktopPrefs(private val store: KeyValueStore) {
         get() = store.getBoolean("fullscreen", true)
         set(v) = store.edit().putBoolean("fullscreen", v).apply().also { changed() }
 
+    /** Tamaño de la ventana la última vez ("1360x860"; con "+max" si estaba maximizada). */
+    var windowSize: String?
+        get() = store.getString("windowSize", null)
+        set(v) = store.edit().putString("windowSize", v).apply()
+
     /** Pasar solo al siguiente episodio al terminar. */
     var autoNext: Boolean
         get() = store.getBoolean("autoNext", true)

@@ -15,6 +15,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.addJsonObject
 import java.io.File
 import java.io.IOException
+import com.sebasgl1.streamiocast.platform.replaceFile
 
 /** Un subtítulo de internet ya bajado, listo para mpv. */
 data class SessionSub(val file: File, val title: String, val lang: String?, val select: Boolean, val url: String)
@@ -38,8 +39,11 @@ data class MpvSession(
     val sourceHdr: Boolean = false,
     /** Es un episodio: el reproductor muestra el botón "Siguiente episodio". */
     val series: Boolean = false,
+    /** Distingue cada vídeo: el estado que manda mpv dice de cuál es. */
+    val id: String = java.util.UUID.randomUUID().toString(),
 ) {
     fun toJson(statusFile: File, commandFile: File): String = buildJsonObject {
+        put("id", id)
         put("title", title)
         putJsonArray("subs") {
             for (s in subs) addJsonObject {
@@ -80,6 +84,10 @@ data class MpvStatus(
     val audioLang: String?,
     val cacheSec: Double,
     val notes: List<String>,
+    /** De qué vídeo es este estado ([MpvSession.id]). */
+    val session: String? = null,
+    /** El vídeo aún no abre: la posición no vale. */
+    val loading: Boolean = false,
 ) {
     companion object {
         fun parse(text: String): MpvStatus? = runCatching {
@@ -108,6 +116,8 @@ data class MpvStatus(
                 audioLang = str(o, "audio_lang"),
                 cacheSec = num("cache_sec"),
                 notes = notes,
+                session = str(o, "session"),
+                loading = bool("loading"),
             )
         }.getOrNull()
     }
@@ -122,7 +132,13 @@ class MpvProcess private constructor(
 ) {
     private var seq = 0
 
+    /** Las últimas órdenes: mpv las lee cada medio segundo y así no se pierde ninguna. */
+    private val recent = ArrayDeque<JsonObject>()
+
     val isAlive: Boolean get() = process.isAlive
+
+    /** Con qué código terminó mpv (null si sigue abierto). 0 = lo cerraste tú. */
+    val exitCode: Int? get() = if (process.isAlive) null else process.exitValue()
 
     val logFile: File get() = File(dir, "mpv.log")
 
@@ -137,6 +153,16 @@ class MpvProcess private constructor(
             put("url", url)
             put("session", sessionFile.absolutePath)
             put("start", startMs / 1000.0)
+        })
+    }
+
+    /** Subtítulos que terminaron de bajar con el vídeo ya abierto. */
+    fun addSubtitles(session: MpvSession) {
+        val sessionFile = File(dir, "session-${System.nanoTime()}.json")
+        sessionFile.writeText(session.toJson(statusFile, commandFile))
+        send(buildJsonObject {
+            put("action", "subs")
+            put("session", sessionFile.absolutePath)
         })
     }
 
@@ -162,11 +188,19 @@ class MpvProcess private constructor(
     @Synchronized
     private fun send(command: JsonObject) {
         seq++
-        val withSeq = JsonObject(command + ("seq" to JsonPrimitive(seq)))
+        recent.addLast(JsonObject(command + ("seq" to JsonPrimitive(seq))))
+        while (recent.size > 8) recent.removeFirst()
+        val text = buildJsonObject { put("commands", JsonArray(recent.toList())) }.toString()
         val tmp = File(commandFile.path + ".tmp")
-        tmp.writeText(withSeq.toString())
-        commandFile.delete()
-        tmp.renameTo(commandFile)
+        // mpv puede tener el archivo abierto justo ahora (Windows no deja reemplazarlo): se reintenta.
+        for (attempt in 1..10) {
+            val done = runCatching {
+                tmp.writeText(text)
+                replaceFile(tmp, commandFile)
+            }.isSuccess
+            if (done) return
+            Thread.sleep(30)
+        }
     }
 
     companion object {

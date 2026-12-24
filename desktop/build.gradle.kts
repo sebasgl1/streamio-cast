@@ -76,6 +76,7 @@ compose.desktop {
             includeAllModules = true
 
             windows {
+                iconFile.set(project.layout.projectDirectory.file("icons/icono.ico"))
                 menuGroup = "Streamio Cast"
                 shortcut = true
                 dirChooser = true

@@ -22,6 +22,7 @@ jobs:
     runs-on: windows-latest
     env:
       GH_TOKEN: ${{ github.token }}
+      MPV_TAG: "20261204"
     defaults:
       run:
         shell: pwsh
@@ -39,12 +40,21 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Pruebas unitarias
+        run: gradle :core:test --no-daemon --stacktrace
+
       # --- mpv (compilación de shinchiro, x86-64-v3: CPUs de 2013 en adelante) ---------------
       - name: Bajar mpv
         run: |
           $dest = "desktop/resources/windows/mpv"
           New-Item -ItemType Directory -Force -Path dl | Out-Null
-          gh release download --repo shinchiro/mpv-winbuild-cmake --pattern "mpv-x86_64-v3-*.7z" -D dl --clobber
+          # Versión fija, ya probada: un mpv nuevo no debe cambiar la app sin que nadie lo decida.
+          gh release download $env:MPV_TAG --repo shinchiro/mpv-winbuild-cmake --pattern "mpv-x86_64-v3-*.7z" -D dl --clobber
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::warning::Ya no está la versión $env:MPV_TAG de mpv: se usa la última. Pruébala y actualiza MPV_TAG."
+            gh release download --repo shinchiro/mpv-winbuild-cmake --pattern "mpv-x86_64-v3-*.7z" -D dl --clobber
+          }
+          $global:LASTEXITCODE = 0
           $archive = Get-ChildItem dl -Filter "mpv-x86_64-v3-*.7z" | Select-Object -First 1
           if (-not $archive) { throw "No encontré mpv en los releases de shinchiro" }
           Write-Host "mpv: $($archive.Name)"

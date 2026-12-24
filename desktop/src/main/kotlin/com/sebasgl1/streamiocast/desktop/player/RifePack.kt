@@ -16,6 +16,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 import kotlin.coroutines.coroutineContext
+import com.sebasgl1.streamiocast.platform.verifySha256
 
 /**
  * Fluidez con IA (RIFE), gratis: VapourSynth portátil + el filtro RIFE (ncnn/Vulkan, de GitHub) +
@@ -49,11 +50,16 @@ class RifePack(dataDir: File) {
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
+    private val installing = java.util.concurrent.atomic.AtomicBoolean(false)
+
     suspend fun install() = withContext(Dispatchers.IO) {
+        // Un segundo toque mientras ya se está bajando no hace nada.
+        if (!installing.compareAndSet(false, true)) return@withContext
         val zip = File(dir.parentFile, "rife-$VERSION.zip.part")
         try {
             _state.value = State.Downloading(0)
             download(zip)
+            verifySha256(zip, SHA256)
             _state.value = State.Installing
             dir.deleteRecursively()
             dir.mkdirs()
@@ -65,6 +71,7 @@ class RifePack(dataDir: File) {
             _state.value = if (e is kotlinx.coroutines.CancellationException) State.Missing else State.Failed(e.message ?: "error desconocido")
             if (e is kotlinx.coroutines.CancellationException) throw e
         } finally {
+            installing.set(false)
             zip.delete()
         }
     }
@@ -154,23 +161,37 @@ class RifePack(dataDir: File) {
             |core.std.LoadPlugin(r"${pluginFile.absolutePath}")
             |
             |clip = video_in
+            |# Los vídeos que ya van a 48-60 cuadros no se duplican: gastan mucho y no se nota.
+            |fast = float(globals().get("container_fps") or 0) > 45
+            |if fast:
+            |    clip.set_output()
+            |
             |hdr = clip.format.bits_per_sample > 8 and clip.width >= 3200
             |matrix = "2020ncl" if hdr else ("709" if clip.height >= 600 else "170m")
             |
-            |# Sin interpolar entre cortes de escena (si VapourSynth trae SCDetect).
+            |# En los cortes de escena no se inventa un cuadro (saldría una mezcla de las dos escenas).
             |sc = False
             |try:
-            |    clip = core.misc.SCDetect(clip, threshold=0.12)
-            |    sc = True
+            |    if not fast:
+            |        follow = core.std.Trim(clip, first=1)
+            |        small = dict(width=160, height=90, format=vs.GRAY8)
+            |        diff = core.std.PlaneStats(core.resize.Bilinear(clip, **small), core.resize.Bilinear(follow, **small))
+            |        def mark(n, f):
+            |            out = f[0].copy()
+            |            out.props["_SceneChangeNext"] = 1 if f[1].props["PlaneStatsDiff"] > 0.12 else 0
+            |            return out
+            |        clip = core.std.ModifyFrame(clip, [clip, diff], mark)
+            |        sc = True
             |except Exception:
             |    pass
             |
-            |# RIFE solo acepta RGB de 32 bits.
-            |rgb = core.resize.Bicubic(clip, format=vs.RGBS, matrix_in_s=matrix)
-            |smooth = core.rife.RIFE(rgb, model_path=r"${model.absolutePath}", factor_num=2, factor_den=1, gpu_thread=2, sc=sc)
-            |fmt = vs.YUV420P10 if clip.format.bits_per_sample > 8 else vs.YUV420P8
-            |smooth = core.resize.Bicubic(smooth, format=fmt, matrix_s=matrix)
-            |smooth.set_output()
+            |if not fast:
+            |    # RIFE solo acepta RGB de 32 bits.
+            |    rgb = core.resize.Bicubic(clip, format=vs.RGBS, matrix_in_s=matrix)
+            |    smooth = core.rife.RIFE(rgb, model_path=r"${model.absolutePath}", factor_num=2, factor_den=1, gpu_thread=2, sc=sc)
+            |    fmt = vs.YUV420P10 if clip.format.bits_per_sample > 8 else vs.YUV420P8
+            |    smooth = core.resize.Bicubic(smooth, format=fmt, matrix_s=matrix)
+            |    smooth.set_output()
             """.trimMargin(),
         )
         return script
@@ -180,6 +201,9 @@ class RifePack(dataDir: File) {
         /** Sube este número (y el del workflow) si cambia el contenido del paquete. */
         const val VERSION = 2
         const val URL = "https://github.com/sebasgl1/streamio-cast/releases/download/rife-pack-$VERSION/rife-pack-win64.zip"
+
+        /** La huella del paquete publicado: si lo bajado no coincide, no se instala. */
+        const val SHA256 = "4f2931e6e075fa48473ec3d2dd290686fb0d638955e89a2366e5366ab4cee9d6"
 
         /** Del más nuevo al más viejo (los nombres de carpeta del filtro RIFE ncnn). */
         val PREFERRED_MODELS = listOf(

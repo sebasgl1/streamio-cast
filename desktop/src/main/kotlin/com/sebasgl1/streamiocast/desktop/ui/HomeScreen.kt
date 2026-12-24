@@ -49,6 +49,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.Button
 
 /** Una fila del inicio (un catálogo de un addon). */
 data class CatalogRow(val title: String, val items: List<MetaItem>)
@@ -86,7 +88,7 @@ object HomeModel {
             val rows = coroutineScope {
                 defs.map { (addon, catalog) ->
                     async {
-                        val items = runCatching { DesktopApp.repo.fetchCatalog(addon, catalog) }.getOrDefault(emptyList())
+                        val items = runCatching { DesktopApp.repo.fetchCatalog(addon, catalog) }.getOrDefault(emptyList()).distinctBy { it.id }
                         val name = catalog.name ?: catalog.id
                         CatalogRow("$name · ${typeLabel(catalog.type)}", items)
                     }
@@ -131,7 +133,7 @@ fun HomeScreen(nav: Navigator) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SectionTitle("Continuar viendo")
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    ScrollRow {
                         items(continueRow, key = { it.target.videoId }) { entry ->
                             ContinueCard(entry, nav)
                         }
@@ -147,12 +149,18 @@ fun HomeScreen(nav: Navigator) {
             }
         }
         error?.let { message ->
-            item { Text(message, color = Warn) }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text(message, color = Warn)
+                    Button(onClick = { HomeModel.refresh() }) { Text("Reintentar") }
+                }
+            }
         }
-        items(rows, key = { it.title }) { row ->
+        // La posición en la clave: dos addons pueden tener un catálogo con el mismo nombre.
+        itemsIndexed(rows, key = { index, row -> "$index:${row.title}" }) { _, row ->
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionTitle(row.title)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                ScrollRow {
                     items(row.items, key = { it.id }) { meta ->
                         PosterCard(
                             title = meta.name,
