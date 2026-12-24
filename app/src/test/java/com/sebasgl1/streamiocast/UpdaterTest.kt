@@ -26,6 +26,13 @@ class UpdaterTest {
     }
 
     @Test
+    fun readsTheChecksumWhenGithubSendsIt() {
+        assertNull(Updater.parseRelease(sample).sha256)
+        val withDigest = sample.replace("\"size\":33554432", "\"size\":33554432,\"digest\":\"sha256:abc123\"")
+        assertEquals("abc123", Updater.parseRelease(withDigest).sha256)
+    }
+
+    @Test
     fun emptyNotesStayEmpty() {
         val info = Updater.parseRelease(sample.replace("\"body\":\"- Doble toque\\n- Ventana flotante\"", "\"body\":null"))
         assertEquals("", info.notes)

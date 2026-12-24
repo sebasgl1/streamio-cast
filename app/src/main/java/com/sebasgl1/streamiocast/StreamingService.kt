@@ -256,7 +256,9 @@ class StreamingService : Service() {
         }
         if (wifiLock == null) {
             val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            val mode = if (Build.VERSION.SDK_INT >= 29) {
+            // "Baja latencia" solo sirve con la pantalla encendida y la app a la vista; al transmitir pasa
+            // lo contrario. El de alto rendimiento sigue con la pantalla apagada (hasta Android 13).
+            val mode = if (Build.VERSION.SDK_INT >= 34) {
                 WifiManager.WIFI_MODE_FULL_LOW_LATENCY
             } else {
                 WifiManager.WIFI_MODE_FULL_HIGH_PERF

@@ -18,6 +18,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     val session: StateFlow<PlaybackSession?> = stremio.sessionFlow
 
+    /** Tras un error: el mismo stream desde donde iba, con una sesión nueva. */
+    fun retry() {
+        stremio.session?.let { stremio.startNext(it.request) }
+    }
+
     /** Salir del reproductor a propósito: aquí sí se cierra todo. */
     fun close() = stremio.closeSession()
 }

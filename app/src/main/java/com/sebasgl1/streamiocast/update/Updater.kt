@@ -29,6 +29,8 @@ data class UpdateInfo(
     val sizeBytes: Long,
     /** Lo que trae (los cambios de esa compilación). */
     val notes: String,
+    /** Huella SHA-256 que publica GitHub, para comprobar lo bajado (null si no la trae). */
+    val sha256: String? = null,
 )
 
 /**
@@ -75,6 +77,7 @@ object Updater {
             apkUrl = asset["browser_download_url"]?.jsonPrimitive?.content ?: throw IOException("APK sin enlace"),
             sizeBytes = asset["size"]?.jsonPrimitive?.long ?: 0L,
             notes = json["body"]?.jsonPrimitive?.contentOrNull.orEmpty().trim(),
+            sha256 = asset["digest"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:"),
         )
     }
 
@@ -88,7 +91,7 @@ object Updater {
 
     suspend fun download(context: Context, info: UpdateInfo, onProgress: (Int) -> Unit): File {
         val file = apkFile(context)
-        FileDownload.fetch(info.apkUrl, file, onProgress)
+        FileDownload.fetch(info.apkUrl, file, onProgress, info.sha256)
         return file
     }
 

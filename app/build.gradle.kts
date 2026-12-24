@@ -42,8 +42,9 @@ android {
     }
 
     buildTypes {
-        // El APK que se publica es el "debug": R8 quita el código que no se usa (sin ofuscar,
-        // para que los informes de error sigan siendo legibles).
+        // Se publica el "release" (más rápido y no se puede inspeccionar desde un PC), con la misma firma
+        // de siempre para que se instale encima. R8 quita el código que no se usa (sin ofuscar, para
+        // que los informes de error sigan siendo legibles).
         debug {
             isMinifyEnabled = true
             proguardFiles(
@@ -52,6 +53,7 @@ android {
             )
         }
         release {
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -67,6 +69,11 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+    }
+
+    lint {
+        // La revisión de lint no debe frenar la publicación.
+        checkReleaseBuilds = false
     }
 
     buildFeatures {

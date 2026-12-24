@@ -175,7 +175,7 @@ private fun DetailContent(
         mutableStateOf(resumeVideo?.season ?: seasons.firstOrNull { it > 0 } ?: seasons.firstOrNull() ?: 0)
     }
     val episodes = remember(meta, season) {
-        meta.videos.filter { it.season == season }.sortedBy { it.episode ?: 0 }
+        meta.videos.filter { it.season == season }.distinctBy { it.id }.sortedBy { it.episode ?: 0 }
     }
     val app = LocalContext.current.applicationContext as StremioApp
     val context = LocalContext.current
@@ -184,6 +184,16 @@ private fun DetailContent(
         val entry = history[target.videoId]
         val request = entry?.takeIf { resumePosition(it) != null }?.resumeRequest()
         if (request != null) onResumeStream(request) else onStreams(target)
+    }
+    // Va a medias con un stream recordado: se ofrece también elegir otro (por si ese ya no sirve).
+    val otherStream: (Video?) -> (() -> Unit)? = { video ->
+        val target = watchTargetFor(meta, video)
+        val entry = history[target.videoId]
+        if (entry != null && resumePosition(entry) != null && entry.resumeRequest() != null) {
+            { onStreams(target) }
+        } else {
+            null
+        }
     }
     val openMovie: () -> Unit = { openTarget(watchTargetFor(meta, null)) }
     val openEpisode: (Video) -> Unit = { video -> openTarget(watchTargetFor(meta, video)) }
@@ -215,7 +225,7 @@ private fun DetailContent(
                 ) {
                     item { InfoBlock(meta, wide = true) }
                     if (resumeVideo != null && resume != null) {
-                        item { ResumeEpisode(resume, resumeVideo) { openEpisode(resumeVideo) } }
+                        item { ResumeEpisode(resume, resumeVideo, otherStream(resumeVideo)) { openEpisode(resumeVideo) } }
                     }
                 }
                 LazyColumn(
@@ -224,7 +234,7 @@ private fun DetailContent(
                         .fillMaxHeight(),
                     contentPadding = PaddingValues(start = 8.dp, top = 24.dp, end = 24.dp, bottom = 24.dp),
                 ) {
-                    episodesSection(seasons, season, { season = it }, episodes, history, openEpisode, toggleWatched)
+                    episodesSection(seasons, season, { season = it }, episodes, history, openEpisode, otherStream, toggleWatched)
                 }
             }
         } else {
@@ -234,10 +244,10 @@ private fun DetailContent(
             ) {
                 item { InfoBlock(meta, wide) }
                 if (seasons.isNotEmpty() && resumeVideo != null && resume != null) {
-                    item { ResumeEpisode(resume, resumeVideo) { openEpisode(resumeVideo) } }
+                    item { ResumeEpisode(resume, resumeVideo, otherStream(resumeVideo)) { openEpisode(resumeVideo) } }
                 }
                 if (seasons.isNotEmpty()) {
-                    episodesSection(seasons, season, { season = it }, episodes, history, openEpisode, toggleWatched)
+                    episodesSection(seasons, season, { season = it }, episodes, history, openEpisode, otherStream, toggleWatched)
                 } else {
                     item {
                         val entry = history[meta.id]
@@ -252,6 +262,7 @@ private fun DetailContent(
                                     Text(if (seen) "Quitar visto" else "Marcar como vista")
                                 }
                             }
+                            otherStream(null)?.let { TextButton(onClick = it) { Text("Elegir otro stream") } }
                         }
                     }
                 }
@@ -262,13 +273,14 @@ private fun DetailContent(
 
 /** "Continuar · T1 E3": un toque para seguir la serie sin buscar el episodio en la lista. */
 @Composable
-private fun ResumeEpisode(entry: WatchEntry, video: Video, onClick: () -> Unit) {
+private fun ResumeEpisode(entry: WatchEntry, video: Video, onOther: (() -> Unit)?, onClick: () -> Unit) {
     Column(Modifier.padding(top = 20.dp)) {
         WatchProgress(entry, Modifier.padding(bottom = 10.dp))
         Button(onClick = onClick) {
             val what = "T${video.season ?: 0} E${video.episode ?: 0}"
             Text(if (resumePosition(entry) != null) "Continuar · $what" else "Ver siguiente · $what")
         }
+        onOther?.let { TextButton(onClick = it) { Text("Elegir otro stream") } }
     }
 }
 
@@ -334,6 +346,7 @@ private fun LazyListScope.episodesSection(
     episodes: List<Video>,
     history: Map<String, WatchEntry>,
     onEpisode: (Video) -> Unit,
+    onOther: (Video?) -> (() -> Unit)?,
     onWatched: (List<Video>, Boolean) -> Unit,
 ) {
     item {
@@ -375,6 +388,7 @@ private fun LazyListScope.episodesSection(
             video = video,
             entry = entry,
             onClick = { onEpisode(video) },
+            onOther = onOther(video),
             onToggleWatched = { onWatched(listOf(video), entry?.watched != true) },
         )
     }
@@ -385,7 +399,13 @@ private fun isUpcoming(video: Video): Boolean = video.released?.take(10)?.let { 
 } ?: false
 
 @Composable
-private fun EpisodeRow(video: Video, entry: WatchEntry?, onClick: () -> Unit, onToggleWatched: () -> Unit) {
+private fun EpisodeRow(
+    video: Video,
+    entry: WatchEntry?,
+    onClick: () -> Unit,
+    onOther: (() -> Unit)?,
+    onToggleWatched: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -421,6 +441,7 @@ private fun EpisodeRow(video: Video, entry: WatchEntry?, onClick: () -> Unit, on
                 )
             }
             WatchProgress(entry, Modifier.padding(top = 4.dp))
+            onOther?.let { TextButton(onClick = it) { Text("Elegir otro stream") } }
         }
         // Visto / no visto: un toque.
         val seen = entry?.watched == true

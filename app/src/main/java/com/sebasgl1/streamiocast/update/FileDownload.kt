@@ -9,6 +9,7 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
+import com.sebasgl1.streamiocast.platform.verifySha256
 
 /** Baja un archivo grande (APK, conversor) a [dest] avisando el avance de 0 a 100. */
 object FileDownload {
@@ -18,7 +19,7 @@ object FileDownload {
         .followRedirects(true)
         .build()
 
-    suspend fun fetch(url: String, dest: File, onProgress: (Int) -> Unit) = withContext(Dispatchers.IO) {
+    suspend fun fetch(url: String, dest: File, onProgress: (Int) -> Unit, sha256: String? = null) = withContext(Dispatchers.IO) {
         dest.parentFile?.mkdirs()
         val temp = File(dest.path + ".part")
         val request = Request.Builder().url(url).header("User-Agent", "StreamioCast").build()
@@ -48,6 +49,12 @@ object FileDownload {
                 }
             }
             if (total > 0 && done != total) throw IOException("la descarga quedó incompleta")
+        }
+        if (sha256 != null) {
+            runCatching { verifySha256(temp, sha256) }.onFailure {
+                temp.delete()
+                throw it
+            }
         }
         dest.delete()
         if (!temp.renameTo(dest)) throw IOException("no se pudo guardar el archivo")

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- La sesión de Stremio y las URLs de los addons no salen del celular en la copia de Google. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="streamio.xml" />
+    </cloud-backup>
+</data-extraction-rules>

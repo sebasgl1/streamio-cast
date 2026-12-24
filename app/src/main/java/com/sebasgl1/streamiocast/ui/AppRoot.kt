@@ -216,6 +216,13 @@ fun AppRoot() {
                     }
                     composable("player") {
                         PlayerScreen(
+                            onOtherStream = { target ->
+                                // A la lista de streams de lo que falló (si ya estaba detrás, no se repite).
+                                nav.popBackStack()
+                                val back = nav.currentBackStackEntry
+                                if (back?.destination?.route == "streams/{target}") nav.popBackStack()
+                                nav.navigate(streamsRoute(target)) { launchSingleTop = true }
+                            },
                             onBack = {
                                 nav.popBackStack()
                                 // Si pasó solo al siguiente episodio, la lista de streams de atrás es la

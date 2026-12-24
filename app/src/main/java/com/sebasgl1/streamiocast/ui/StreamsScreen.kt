@@ -85,6 +85,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 
 data class StreamsState(
     val loading: Boolean = true,
@@ -109,10 +111,19 @@ class StreamsViewModel(app: Application, handle: SavedStateHandle) : AndroidView
         load()
     }
 
+    private var job: Job? = null
+
     fun load() {
-        viewModelScope.launch {
+        job?.cancel()
+        job = viewModelScope.launch {
             _state.value = StreamsState(loading = true)
-            val outcome = runCatching { repo.fetchStreams(type, id) }.getOrNull()
+            val outcome = runCatching {
+                // Se muestran a medida que responde cada addon, sin esperar al más lento.
+                repo.fetchStreams(type, id) { partial ->
+                    _state.value = StreamsState(loading = true, results = partial.results, failures = partial.failures)
+                }
+            }.getOrNull()
+            ensureActive()
             _state.value = when {
                 outcome == null -> StreamsState(
                     loading = false,
@@ -295,7 +306,7 @@ fun StreamsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val loaded = !state.loading && results.isNotEmpty()
+            val loaded = results.isNotEmpty()
             val chips = listOf(
                 StreamFilter.ALL to "Todos" + if (loaded) " (${byLanguage.size})" else "",
                 StreamFilter.CHROMECAST to castLabel + if (loaded) " ($ccCount)" else "",
@@ -350,6 +361,14 @@ fun StreamsScreen(
             }
         }
 
+        if (state.loading && state.results.isNotEmpty()) {
+            Text(
+                text = "Esperando a los demás addons…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, top = 6.dp, end = 16.dp),
+            )
+        }
         if (state.failures.isNotEmpty()) {
             Text(
                 text = "No respondió: ${state.failures.joinToString()}",
@@ -365,7 +384,7 @@ fun StreamsScreen(
                 .fillMaxWidth(),
         ) {
             when {
-                state.loading -> Column(
+                state.loading && state.results.isEmpty() -> Column(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),

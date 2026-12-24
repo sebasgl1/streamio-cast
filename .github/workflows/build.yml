@@ -34,11 +34,11 @@ jobs:
       - name: Pruebas unitarias
         run: gradle :core:test :app:testDebugUnitTest --no-daemon --stacktrace
 
-      - name: Compilar APK debug
-        run: gradle :app:assembleDebug -PbuildNumber=${{ github.run_number }} --no-daemon --stacktrace
+      - name: Compilar APK
+        run: gradle :app:assembleRelease -PbuildNumber=${{ github.run_number }} --no-daemon --stacktrace
 
       - name: Renombrar APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk Streamio-Cast.apk
+        run: cp app/build/outputs/apk/release/app-release.apk Streamio-Cast.apk
 
       # FFmpeg no va dentro del APK: la app lo baja la primera vez que convierte. Se publica una
       # sola vez por versión de FFmpegKit, como "prerelease" para que nunca sea la "última versión".

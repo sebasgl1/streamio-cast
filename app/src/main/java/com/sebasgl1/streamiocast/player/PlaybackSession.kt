@@ -71,6 +71,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import androidx.media3.common.AudioAttributes
+import com.sebasgl1.streamiocast.history.withProgress
+import com.sebasgl1.streamiocast.history.finished
 
 /**
  * Una reproducción en curso: torrent, servidor local, reproductor, subtítulos y Chromecast.
@@ -115,6 +118,15 @@ class PlaybackSession(private val app: StremioApp, val request: PlaybackRequest)
                     .setAllowCrossProtocolRedirects(true),
             ),
         )
+        // Se pausa con una llamada u otra app con sonido, y al desconectar los audífonos.
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build(),
+            true,
+        )
+        .setHandleAudioBecomingNoisy(true)
         .build()
 
     private val _ui = MutableStateFlow(
@@ -337,7 +349,14 @@ class PlaybackSession(private val app: StremioApp, val request: PlaybackRequest)
                 val url = when {
                     infoHash != null -> {
                         val s = app.torrents.open(
-                            TorrentRequest(infoHash, request.fileIdx, request.filename, request.trackers),
+                            TorrentRequest(
+                                infoHash,
+                                request.fileIdx,
+                                request.filename,
+                                request.trackers,
+                                target.season,
+                                target.episode,
+                            ),
                         ) { message -> _ui.update { it.copy(phase = PlayerPhase.Preparing(message)) } }
                         if (!isOpen) {
                             app.torrents.close(s)
@@ -545,7 +564,7 @@ class PlaybackSession(private val app: StremioApp, val request: PlaybackRequest)
                 videoId = target.videoId,
                 positionMs = entry.positionMs,
                 durationMs = entry.durationMs,
-                watched = entry.watched,
+                watched = entry.finished,
                 nextVideoId = nextTarget?.videoId,
             ),
         )
@@ -564,14 +583,7 @@ class PlaybackSession(private val app: StremioApp, val request: PlaybackRequest)
             duration = player.duration.let { if (it == C.TIME_UNSET) 0L else it }
         }
         if (position < 5_000) return
-        history.update(target) {
-            it.copy(
-                positionMs = position,
-                durationMs = if (duration > 0) duration else it.durationMs,
-                watched = it.watched || isWatched(position, duration),
-                hidden = false,
-            )
-        }
+        history.update(target) { it.withProgress(position, duration) }
         // Terminaste el episodio: el siguiente aparece en "Continuar viendo", como en Stremio.
         if (isWatched(position, duration)) {
             nextTarget?.let { next ->

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lo mismo que backup_rules.xml, para Android 11 y anteriores. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="streamio.xml" />
+</full-backup-content>

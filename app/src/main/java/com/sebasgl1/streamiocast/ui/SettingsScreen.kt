@@ -45,6 +45,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 
 data class SettingsUi(
     val busy: Boolean = false,
@@ -105,6 +107,21 @@ fun SettingsScreen(vm: SettingsViewModel = viewModel()) {
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var addonUrl by rememberSaveable { mutableStateOf("") }
+    var removing by remember { mutableStateOf<Addon?>(null) }
+    removing?.let { addon ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("¿Quitar ${addon.manifest.name.ifBlank { addon.manifest.id }}?") },
+            text = { Text("Dejarás de ver sus catálogos y streams en este celular. Puedes volver a añadirlo con su URL.") },
+            confirmButton = {
+                Button(onClick = {
+                    vm.remove(addon)
+                    removing = null
+                }) { Text("Quitar") }
+            },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancelar") } },
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -204,7 +221,7 @@ fun SettingsScreen(vm: SettingsViewModel = viewModel()) {
                             )
                         }
                     }
-                    IconButton(onClick = { vm.remove(addon) }) {
+                    IconButton(onClick = { removing = addon }) {
                         Icon(Icons.Filled.Delete, contentDescription = "Quitar addon")
                     }
                 }

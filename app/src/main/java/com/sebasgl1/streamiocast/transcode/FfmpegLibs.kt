@@ -22,6 +22,9 @@ object FfmpegLibs {
     private const val URL =
         "https://github.com/sebasgl1/streamio-cast/releases/download/ffmpeg-libs-$VERSION/ffmpeg-arm64-v8a.zip"
 
+    /** Huella del paquete publicado. Si cambias VERSION, cámbiala también (sale en el release). */
+    private const val SHA256 = "cbeb3bf2b0a24fd1918b8d3c3d1f34fcf10eec199f9e92cc92817979dccf2766"
+
     /** Tamaño aproximado, para avisar antes de bajarlo. */
     const val APPROX_MB = 12
 
@@ -41,7 +44,7 @@ object FfmpegLibs {
         val target = dir(context)
         val zip = File(context.cacheDir, "ffmpeg-$VERSION.zip")
         try {
-            FileDownload.fetch(URL, zip, onProgress)
+            FileDownload.fetch(URL, zip, onProgress, SHA256)
             target.deleteRecursively()
             target.mkdirs()
             var order: String? = null

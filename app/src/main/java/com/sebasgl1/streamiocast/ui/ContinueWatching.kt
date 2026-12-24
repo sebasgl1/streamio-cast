@@ -40,6 +40,7 @@ import com.sebasgl1.streamiocast.history.MIN_RESUME_MS
 import com.sebasgl1.streamiocast.history.WatchEntry
 import com.sebasgl1.streamiocast.history.formatClock
 import com.sebasgl1.streamiocast.history.remainingLabel
+import com.sebasgl1.streamiocast.history.finished
 
 /** Fila de Inicio con lo que dejaste a medias. Un toque sigue; mantén presionado para más opciones. */
 @Composable
@@ -137,7 +138,7 @@ fun ContinueRow(
 @Composable
 fun WatchProgress(entry: WatchEntry?, modifier: Modifier = Modifier) {
     if (entry == null) return
-    if (entry.watched) {
+    if (entry.finished) {
         Text(
             text = "✓ Visto",
             style = MaterialTheme.typography.labelMedium,

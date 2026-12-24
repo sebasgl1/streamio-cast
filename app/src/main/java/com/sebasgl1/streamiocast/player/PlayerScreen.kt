@@ -103,13 +103,18 @@ import com.sebasgl1.streamiocast.torrent.TorrentStats
 import kotlinx.coroutines.delay
 import java.util.Locale
 import androidx.annotation.OptIn as AndroidOptIn
+import com.sebasgl1.streamiocast.history.WatchTarget
 
 private val SIZE_SCALE = floatArrayOf(0.8f, 1f, 1.3f)
 private val SIZE_SP = intArrayOf(16, 20, 26)
 
 @AndroidOptIn(UnstableApi::class)
 @Composable
-fun PlayerScreen(onBack: () -> Unit, model: PlayerViewModel = viewModel()) {
+fun PlayerScreen(
+    onBack: () -> Unit,
+    onOtherStream: (WatchTarget) -> Unit,
+    model: PlayerViewModel = viewModel(),
+) {
     val current by model.session.collectAsStateWithLifecycle()
     val vm = current
     if (vm == null) {
@@ -273,7 +278,12 @@ fun PlayerScreen(onBack: () -> Unit, model: PlayerViewModel = viewModel()) {
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Text(phase.message, color = Color.White, textAlign = TextAlign.Center)
-                Button(onClick = close) { Text("Volver a los streams") }
+                Button(onClick = model::retry) { Text("Reintentar") }
+                OutlinedButton(onClick = {
+                    val target = vm.request.target
+                    model.close()
+                    onOtherStream(target)
+                }) { Text("Probar otro stream", color = Color.White) }
             }
         }
 
