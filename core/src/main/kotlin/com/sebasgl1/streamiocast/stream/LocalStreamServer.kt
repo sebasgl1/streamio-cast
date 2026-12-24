@@ -17,6 +17,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.math.min
+import java.net.InetAddress
 
 /** Algo que se puede servir por HTTP mientras todavía se está descargando. */
 interface StreamSource {
@@ -38,7 +39,10 @@ interface StreamSource {
  * Chromecast (etapa 4) por la IP de la red local. Cada recurso tiene un token aleatorio en la ruta.
  * Es Java puro (sin Android) para poder probarlo con tests de JVM.
  */
-class LocalStreamServer {
+class LocalStreamServer(
+    /** Solo este equipo puede pedir los vídeos (en el PC no se transmite a otros aparatos). */
+    private val loopbackOnly: Boolean = false,
+) {
     private val sources = ConcurrentHashMap<String, StreamSource>()
     private val pool = Executors.newCachedThreadPool { r ->
         Thread(r, "stream-http").apply { isDaemon = true }
@@ -55,7 +59,7 @@ class LocalStreamServer {
         server?.let { if (!it.isClosed) return it.localPort }
         val s = ServerSocket()
         s.reuseAddress = true
-        s.bind(InetSocketAddress(0))
+        s.bind(if (loopbackOnly) InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0) else InetSocketAddress(0))
         server = s
         pool.execute { acceptLoop(s) }
         return s.localPort

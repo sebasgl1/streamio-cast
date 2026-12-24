@@ -12,16 +12,33 @@ fun isVideoFile(name: String): Boolean = name.substringAfterLast('.', "").lowerc
 
 /**
  * Elige el archivo a reproducir dentro del torrent: el que indica el addon (fileIdx) si es un
- * vídeo; si no, el que coincide con el nombre sugerido; y si no, el vídeo más grande.
+ * vídeo; si no, el que coincide con el nombre sugerido; si no, el del episodio (packs de temporada);
+ * y si no, el vídeo más grande.
  */
-fun pickFile(names: List<String>, sizes: List<Long>, fileIdx: Int?, filename: String?): Int? {
+fun pickFile(
+    names: List<String>,
+    sizes: List<Long>,
+    fileIdx: Int?,
+    filename: String?,
+    season: Int? = null,
+    episode: Int? = null,
+): Int? {
     if (fileIdx != null && fileIdx in names.indices && isVideoFile(names[fileIdx])) return fileIdx
     if (filename != null) {
         val byName = names.indexOfFirst { it.equals(filename, ignoreCase = true) }
         if (byName >= 0 && isVideoFile(names[byName])) return byName
     }
-    return names.indices.filter { isVideoFile(names[it]) }.maxByOrNull { sizes[it] }
+    val videos = names.indices.filter { isVideoFile(names[it]) }
+    if (season != null && episode != null) {
+        videos.filter { isEpisodeFile(names[it], season, episode) }.maxByOrNull { sizes[it] }?.let { return it }
+    }
+    return videos.maxByOrNull { sizes[it] }
 }
+
+/** ¿El nombre dice "S01E02", "1x02" o "S01.E02" de ese episodio? */
+fun isEpisodeFile(name: String, season: Int, episode: Int): Boolean =
+    Regex("""(?i)(?<![a-z0-9])s0*$season[ ._-]*e0*$episode(?![0-9])""").containsMatchIn(name) ||
+        Regex("""(?i)(?<![a-z0-9])0*${season}x0*$episode(?![0-9])""").containsMatchIn(name)
 
 /** Ubicación de un archivo dentro de las piezas del torrent. */
 data class PieceSpan(val fileOffset: Long, val fileLength: Long, val pieceLength: Int) {

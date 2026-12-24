@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
+import com.sebasgl1.streamiocast.platform.replaceFile
 
 /** Qué se está viendo: la película, o el episodio dentro de su serie. */
 @Serializable
@@ -72,6 +73,8 @@ data class WatchEntry(
     /** Episodio siguiente a uno que terminaste: sale en "Continuar viendo" aunque no lo hayas empezado. */
     val upNext: Boolean = false,
     val lastStream: SavedStream? = null,
+    /** Ya estaba visto y lo estás viendo otra vez: sigue marcado, pero se puede retomar. */
+    val rewatching: Boolean = false,
 ) {
     val progress: Float
         get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
@@ -84,6 +87,9 @@ data class WatchEntry(
 @OptIn(ExperimentalCoroutinesApi::class)
 class WatchHistory(dataDir: File) {
     private val file = File(dataDir, "seguimiento.json")
+
+    /** La última copia buena (se hace al abrir la app), por si el archivo se daña. */
+    private val backup = File(dataDir, "seguimiento.bak.json")
     private val writer = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val serializer = ListSerializer(WatchEntry.serializer())
 
@@ -115,12 +121,7 @@ class WatchHistory(dataDir: File) {
         for (r in remote) {
             val local = map[r.target.videoId]
             if (local != null && local.updatedAt >= r.updatedAt) continue
-            map[r.target.videoId] = r.copy(
-                subtitle = local?.subtitle,
-                audioLang = local?.audioLang,
-                watched = local?.watched ?: false,
-                target = if (local != null && r.target.poster == null) r.target.copy(poster = local.target.poster) else r.target,
-            )
+            map[r.target.videoId] = if (local == null) r else mergeEntry(local, r)
             changed = true
         }
         if (changed) {
@@ -141,10 +142,23 @@ class WatchHistory(dataDir: File) {
         persist()
     }
 
-    private fun load(): Map<String, WatchEntry> = runCatching {
-        if (!file.exists()) return@runCatching emptyMap()
-        AppJson.decodeFromString(serializer, file.readText()).associateBy { it.target.videoId }
-    }.getOrDefault(emptyMap())
+    private fun load(): Map<String, WatchEntry> {
+        read(file)?.let { good ->
+            if (good.isNotEmpty()) runCatching { file.copyTo(backup, overwrite = true) }
+            return good
+        }
+        // El archivo existe pero no se deja leer: se guarda aparte y se usa la última copia buena.
+        if (file.exists()) runCatching { file.copyTo(File(file.parentFile, "seguimiento.roto.json"), overwrite = true) }
+        return read(backup) ?: emptyMap()
+    }
+
+    private fun read(from: File): Map<String, WatchEntry>? = runCatching {
+        if (!from.exists()) return null
+        AppJson.decodeFromString(serializer, from.readText()).associateBy { it.target.videoId }
+    }.getOrNull()
+
+    /** Espera a que lo último quede escrito en el disco (al cerrar la app). */
+    suspend fun flush() = writer.launch { }.join()
 
     private fun persist() {
         val snapshot = _entries.value.values.toList()
@@ -152,11 +166,28 @@ class WatchHistory(dataDir: File) {
             runCatching {
                 val tmp = File(file.parentFile, file.name + ".tmp")
                 tmp.writeText(AppJson.encodeToString(serializer, snapshot))
-                if (!tmp.renameTo(file)) {
-                    file.writeText(tmp.readText())
-                    tmp.delete()
-                }
+                replaceFile(tmp, file)
             }
         }
     }
 }
+
+/**
+ * Lo de la cuenta de Stremio ([remote], más reciente) sobre lo de este aparato: se conserva lo que
+ * Stremio no guarda (el stream, el subtítulo, el audio, el título del episodio y si ya lo viste).
+ */
+fun mergeEntry(local: WatchEntry, remote: WatchEntry): WatchEntry = remote.copy(
+    subtitle = local.subtitle,
+    audioLang = local.audioLang,
+    lastStream = local.lastStream,
+    watched = local.watched,
+    // Ya visto aquí, y en otro aparato lo estás viendo de nuevo.
+    rewatching = local.watched && remote.positionMs >= MIN_RESUME_MS && !isWatched(remote.positionMs, remote.durationMs),
+    durationMs = if (remote.durationMs > 0) remote.durationMs else local.durationMs,
+    target = remote.target.copy(
+        poster = remote.target.poster ?: local.target.poster,
+        season = remote.target.season ?: local.target.season,
+        episode = remote.target.episode ?: local.target.episode,
+        episodeTitle = remote.target.episodeTitle ?: local.target.episodeTitle,
+    ),
+)

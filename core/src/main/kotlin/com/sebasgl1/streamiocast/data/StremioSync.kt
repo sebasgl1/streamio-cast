@@ -19,6 +19,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import java.io.IOException
 import java.time.Instant
+import kotlinx.coroutines.Job
 
 /**
  * Sincroniza "Continuar viendo" con tu cuenta de Stremio: al abrir la app trae el progreso de tu
@@ -46,9 +47,10 @@ class StremioSync(private val repo: AddonRepository, private val history: WatchH
         }
     }
 
-    fun push(progress: ProgressInput) {
-        val key = repo.authKey ?: return
-        scope.launch {
+    /** Sube [progress]. Devuelve la tarea (para esperarla al cerrar la app), o null sin sesión. */
+    fun push(progress: ProgressInput): Job? {
+        val key = repo.authKey ?: return null
+        return scope.launch {
             lock.withLock {
                 runCatching {
                     val existing = datastoreGet(key, listOf(progress.metaId), all = false).firstOrNull()

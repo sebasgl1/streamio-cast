@@ -18,6 +18,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import java.io.IOException
+import kotlinx.coroutines.ensureActive
 
 /**
  * Guarda los addons del usuario y habla con ellos (protocolo de addons de Stremio)
@@ -97,13 +98,30 @@ class AddonRepository(private val prefs: KeyValueStore) {
             runCatching { AppJson.decodeFromJsonElement(Addon.serializer(), element) }.getOrNull()
         }
         if (list.isEmpty()) throw IOException("La cuenta no tiene addons compatibles")
-        saveAddons(list)
+        // Los que agregaste a mano en este aparato se conservan (los de la cuenta se reemplazan).
+        val fromAccount = accountUrls()
+        val urls = list.map { it.transportUrl }.toSet()
+        val manual = if (fromAccount == null) emptyList() else {
+            _addons.value.filter { it.transportUrl !in fromAccount && it.transportUrl !in urls }
+        }
+        prefs.edit().putString(KEY_ACCOUNT_ADDONS, urls.joinToString("\n")).apply()
+        saveAddons(list + manual)
     }
 
+    /** Los addons que llegaron de la cuenta, o null si se importaron con una versión que no lo anotaba. */
+    private fun accountUrls(): Set<String>? =
+        prefs.getString(KEY_ACCOUNT_ADDONS, null)?.split('\n')?.filter { it.isNotEmpty() }?.toSet()
+
+    /** Quita la sesión y los addons de la cuenta. Se quedan los que agregaste a mano y Cinemeta. */
     fun logout() {
-        prefs.edit().remove(KEY_AUTH).remove(KEY_EMAIL).apply()
+        val fromAccount = accountUrls()
+        prefs.edit().remove(KEY_AUTH).remove(KEY_EMAIL).remove(KEY_ACCOUNT_ADDONS).apply()
         _accountEmail.value = null
-        saveAddons(emptyList())
+        saveAddons(
+            _addons.value.filter { addon ->
+                addon.transportUrl == CINEMETA_URL || (fromAccount != null && addon.transportUrl !in fromAccount)
+            },
+        )
     }
 
     // --- Addons manuales ------------------------------------------------------------
@@ -151,21 +169,39 @@ class AddonRepository(private val prefs: KeyValueStore) {
 
     /**
      * Pide los streams de [id] a todos los addons que los ofrezcan, los clasifica según tu Chromecast
-     * y los devuelve ordenados. Un addon caído no tumba al resto.
+     * y los devuelve ordenados. Un addon caído no tumba al resto. [onPartial] recibe lo que va
+     * llegando, para no esperar al addon más lento.
      */
-    suspend fun fetchStreams(type: String, id: String): StreamsOutcome = coroutineScope {
+    suspend fun fetchStreams(
+        type: String,
+        id: String,
+        onPartial: ((StreamsOutcome) -> Unit)? = null,
+    ): StreamsOutcome = coroutineScope {
         val targets = _addons.value.filter { it.manifest.supports("stream", type, id) }
 
-        val responses = targets.map { addon ->
+        val arrived = arrayOfNulls<Pair<Addon, List<Stream>?>>(targets.size)
+        val lock = Any()
+        targets.mapIndexed { index, addon ->
             async {
                 val url = "${addon.baseUrl}/stream/${urlEncode(type)}/${urlEncode(id, ":")}.json"
                 val streams = runCatching {
                     AppJson.decodeFromString<StreamsResponse>(http.get(url)).streams
                 }.getOrNull()
-                addon to streams
+                ensureActive()
+                synchronized(lock) {
+                    arrived[index] = addon to streams
+                    val soFar = arrived.filterNotNull()
+                    // La última respuesta es el resultado final: no hace falta avisarla aparte.
+                    if (onPartial != null && soFar.size < targets.size && soFar.any { !it.second.isNullOrEmpty() }) {
+                        onPartial(outcomeOf(soFar, targets.size))
+                    }
+                }
             }
         }.awaitAll()
+        outcomeOf(synchronized(lock) { arrived.filterNotNull() }, targets.size)
+    }
 
+    private fun outcomeOf(responses: List<Pair<Addon, List<Stream>?>>, queried: Int): StreamsOutcome {
         val failures = responses
             .filter { it.second == null }
             .map { it.first.manifest.name.ifBlank { it.first.manifest.id } }
@@ -185,7 +221,7 @@ class AddonRepository(private val prefs: KeyValueStore) {
             }
             .sortedWith(streamComparator)
 
-        StreamsOutcome(results, failures, targets.size)
+        return StreamsOutcome(results, failures, queried)
     }
 
     // --- Utilidades -----------------------------------------------------------------
@@ -209,6 +245,7 @@ class AddonRepository(private val prefs: KeyValueStore) {
         private const val API = "https://api.strem.io/api"
         const val CINEMETA_URL = "https://v3-cinemeta.strem.io/manifest.json"
         private const val KEY_ADDONS = "addons"
+        private const val KEY_ACCOUNT_ADDONS = "accountAddons"
         private const val KEY_AUTH = "authKey"
         private const val KEY_EMAIL = "email"
     }

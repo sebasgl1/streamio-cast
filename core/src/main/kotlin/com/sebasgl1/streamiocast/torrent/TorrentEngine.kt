@@ -32,6 +32,9 @@ data class TorrentRequest(
     val fileIdx: Int?,
     val filename: String?,
     val trackers: List<String>,
+    /** Temporada y episodio: para encontrar el archivo en un pack si el addon no dice cuál es. */
+    val season: Int? = null,
+    val episode: Int? = null,
 )
 
 data class TorrentStats(
@@ -47,7 +50,12 @@ data class TorrentStats(
  * Motor de torrents (libtorrent vía libtorrent4j). Descarga solo el archivo elegido, en orden,
  * y prioriza con "deadlines" las piezas que el reproductor está pidiendo, así adelantar funciona.
  */
-class TorrentEngine(workDir: File, private val posixDiskIo: Boolean = true) {
+class TorrentEngine(
+    workDir: File,
+    private val posixDiskIo: Boolean = true,
+    /** Cuánto pedir por adelantado de lo que se está leyendo. */
+    private val readAheadBytes: Long = 16L * 1024 * 1024,
+) {
 
     // Almacenamiento interno: el "externo" (Android/data) pasa por FUSE en muchos equipos
     // y ahí libtorrent puede fallar al escribir.
@@ -112,7 +120,7 @@ class TorrentEngine(workDir: File, private val posixDiskIo: Boolean = true) {
                 val count = files.numFiles()
                 val names = (0 until count).map { files.fileName(it) }
                 val sizes = (0 until count).map { files.fileSize(it) }
-                val index = pickFile(names, sizes, req.fileIdx, req.filename)
+                val index = pickFile(names, sizes, req.fileIdx, req.filename, req.season, req.episode)
                     ?: throw IOException("El torrent no tiene archivos de vídeo")
 
                 // ¿Cabe? El torrent termina ocupando el vídeo entero mientras lo ves.
@@ -138,7 +146,7 @@ class TorrentEngine(workDir: File, private val posixDiskIo: Boolean = true) {
                 val file = File(files.filePath(index, saveDir.absolutePath))
                 onProgress("Cargando el vídeo…")
                 returned = true
-                TorrentStream(h, file, span, mimeTypeFor(names[index]), names[index], hash)
+                TorrentStream(h, file, span, mimeTypeFor(names[index]), names[index], hash, readAheadBytes)
             } finally {
                 if (!returned) {
                     val left = synchronized(users) {
@@ -198,6 +206,7 @@ class TorrentStream internal constructor(
     override val mimeType: String,
     val fileName: String,
     internal val hash: String,
+    readAheadBytes: Long,
 ) : StreamSource {
 
     override val length: Long
@@ -211,8 +220,8 @@ class TorrentStream internal constructor(
 
     private var channel: FileChannel? = null
 
-    /** Piezas a pedir por adelantado: unos 16 MB. */
-    private val window = (16L * 1024 * 1024 / span.pieceLength).toInt().coerceIn(4, 48)
+    /** Piezas a pedir por adelantado (16 MB en el celular). */
+    private val window = (readAheadBytes / span.pieceLength).toInt().coerceIn(4, 48)
 
     override fun read(position: Long, buffer: ByteArray, offset: Int, len: Int, isCancelled: () -> Boolean): Int {
         if (position >= length) return -1

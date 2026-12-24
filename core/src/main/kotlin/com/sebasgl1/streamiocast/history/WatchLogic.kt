@@ -13,11 +13,31 @@ fun isWatched(positionMs: Long, durationMs: Long): Boolean =
 
 /** Dónde retomar, o null si hay que empezar desde el principio. */
 fun resumePosition(entry: WatchEntry?): Long? {
-    if (entry == null || entry.watched) return null
+    if (entry == null || (entry.watched && !entry.rewatching)) return null
     if (entry.positionMs < MIN_RESUME_MS) return null
     if (isWatched(entry.positionMs, entry.durationMs)) return null
     return entry.positionMs
 }
+
+/**
+ * Anota hasta dónde vas. Algo ya visto sigue marcado como visto, pero si lo empiezas de nuevo (vas
+ * antes de la mitad) se puede retomar como cualquier otro vídeo.
+ */
+fun WatchEntry.withProgress(positionMs: Long, durationMs: Long): WatchEntry {
+    val done = isWatched(positionMs, durationMs)
+    val restarted = watched && positionMs >= MIN_RESUME_MS && durationMs > 0 && positionMs < durationMs / 2
+    return copy(
+        positionMs = positionMs,
+        durationMs = if (durationMs > 0) durationMs else this.durationMs,
+        watched = watched || done,
+        rewatching = !done && (rewatching || restarted),
+        hidden = false,
+    )
+}
+
+/** Terminado de verdad (no a medias de una segunda vez): lo que se le dice a Stremio. */
+val WatchEntry.finished: Boolean
+    get() = watched && !rewatching
 
 /**
  * Fila "Continuar viendo": lo empezado y sin terminar, y el siguiente episodio de lo que

@@ -28,13 +28,15 @@ private val WORD_LANG = listOf(
     Regex("""\b(french|francais|fre|vff|vfq|truefrench)\b""") to "fr",
     Regex("""\b(italian|italiano|ita)\b""") to "it",
     Regex("""\b(german|deutsch|ger)\b""") to "de",
-    Regex("""\b(portuguese|portugues|dublado|por)\b""") to "pt",
+    Regex("""\b(portuguese|portugues|dublado)\b""") to "pt",
     Regex("""\b(russian|rus)\b""") to "ru",
     Regex("""\b(japanese|jpn|jap)\b""") to "ja",
     Regex("""\b(korean|kor)\b""") to "ko",
     Regex("""\b(hindi|hin)\b""") to "hi",
-    Regex("""\b(multi|multi[ -]?audio|dual[ -]?audio|dual)\b""") to "multi",
+    Regex("""\b(multi(?![ -]?(sub|legend))|multiaudio|dual[ -]?audio|dual)\b""") to "multi",
 )
+
+private val R_POR = Regex("""(?<![\p{L}\p{N}])POR(?![\p{L}\p{N}])""")
 
 /** Quita tildes y pasa a minúsculas: "Español" y "espanol" se buscan igual. */
 fun foldText(text: String): String =
@@ -58,6 +60,9 @@ fun detectLanguages(text: String): Set<String> {
     }
     val hay = foldText(text).replace('.', ' ').replace('_', ' ')
     for ((regex, lang) in WORD_LANG) if (regex.containsMatchIn(hay)) found += lang
+    // "POR" es portugués solo en mayúsculas (así lo escriben los nombres de archivo): en minúsculas
+    // casi siempre es la palabra "por" de un título o una nota en español.
+    if (R_POR.containsMatchIn(text)) found += "pt"
     // "Español" genérico sobra si ya se sabe si es latino o castellano.
     if ("es" in found && ("es-la" in found || "es-es" in found)) found -= "es"
     return found

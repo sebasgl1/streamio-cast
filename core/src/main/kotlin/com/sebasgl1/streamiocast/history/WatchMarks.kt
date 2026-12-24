@@ -38,9 +38,9 @@ fun markWatched(history: WatchHistory, sync: StremioSync, meta: MetaItem, videos
     for (t in targets) {
         history.update(t) {
             if (watched) {
-                it.copy(watched = true, upNext = false, hidden = false)
+                it.copy(watched = true, rewatching = false, upNext = false, hidden = false)
             } else {
-                it.copy(watched = false, positionMs = 0, upNext = false)
+                it.copy(watched = false, rewatching = false, positionMs = 0, upNext = false)
             }
         }
     }
