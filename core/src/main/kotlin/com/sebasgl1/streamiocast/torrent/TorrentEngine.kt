@@ -136,7 +136,9 @@ class TorrentEngine(
                 // Torrent reutilizado: fuera las urgencias que dejó el archivo anterior.
                 h.clearPieceDeadlines()
                 // Solo el archivo elegido; los demás (muestras, subtítulos, .nfo) se ignoran.
-                h.prioritizeFiles(Array(count) { if (it == index) Priority.TOP_PRIORITY else Priority.IGNORE })
+                // Prioridad normal, NO la máxima: con la máxima libtorrent ignora la descarga en orden
+                // y baja piezas sueltas de todo el archivo (95 % bajado y aún con huecos al principio).
+                h.prioritizeFiles(Array(count) { if (it == index) Priority.DEFAULT else Priority.IGNORE })
 
                 val span = PieceSpan(files.fileOffset(index), files.fileSize(index), info.pieceLength())
                 // Principio y final primero: los reproductores leen ahí la cabecera y el índice.
@@ -246,7 +248,7 @@ class TorrentStream internal constructor(
             lastPrefetch = piece
             // Salto lejos (adelantaste o retomaste): las urgencias de la zona anterior ya no sirven
             // y le quitarían velocidad a la nueva.
-            if (previous >= 0 && (piece < previous || piece > previous + window)) handle.clearPieceDeadlines()
+            if (previous >= 0 && (piece < previous || piece > previous + window)) dropUrgencies(previous)
             prefetch(piece)
         }
         val limit = System.currentTimeMillis() + WAIT_LIMIT_MS
@@ -269,6 +271,18 @@ class TorrentStream internal constructor(
     /** Nunca llamar a libtorrent sobre un torrent que ya se cerró. */
     private fun ensureOpen() {
         if (closed || !handle.isValid) throw InterruptedIOException("El torrent ya se cerró")
+    }
+
+    /**
+     * Quita las urgencias de la zona que se dejó de leer. libtorrent deja esas piezas con la prioridad
+     * más baja (llegarían de últimas, aunque sean el principio del vídeo): se les devuelve la normal.
+     */
+    private fun dropUrgencies(from: Int) {
+        handle.clearPieceDeadlines()
+        val zones = listOf(span.firstPiece..span.firstPiece + 1, span.lastPiece..span.lastPiece, from until from + window)
+        for (p in zones.flatten().distinct()) {
+            if (p in span.firstPiece..span.lastPiece && !handle.havePiece(p)) handle.piecePriority(p, Priority.DEFAULT)
+        }
     }
 
     /** Marca con urgencia creciente las piezas siguientes a la que se está leyendo. */
